@@ -27,12 +27,16 @@ function extractBoard(string $code, string $text): array {
         preg_match_all('/^(\p{Lu}\p{L}+ [\p{L}’\-]+(?: AM)?)\n(?:[^\n]+\n){1,2}((?:Chair and )?Independent Non-Executive Director|Managing Director and Chief Executive Officer)$/mu', $text, $headings, PREG_SET_ORDER);
         preg_match_all('/^Contribution to the Board\n((\w+) .{1,300})/ms', $text, $bios, PREG_SET_ORDER);
         preg_match_all('/^Appointed: ([^\n,]+)(?:, Chair from\n([^\n]+))?/m', $text, $dates, PREG_SET_ORDER);
+        preg_match_all('/^Age: (\d{1,3}) years\b/m', $text, $ages, PREG_SET_ORDER);
+        if (count($ages) !== count($dates)) throw new RuntimeException('Unmatched CBA ages');
         if (count($dates) !== count($bios)) throw new RuntimeException('Unmatched CBA dates');
         foreach ($bios as $i => $bio) {
             $date = $dates[$i];
             $matches = array_values(array_filter($headings, fn($h) => str_starts_with($h[1], $bio[2].' ')));
             if (count($matches) !== 1) throw new RuntimeException('Ambiguous CBA heading for '.$bio[2]);
-            $people[] = [$matches[0][1], $matches[0][2], $date[1], isset($date[2]) ? 'Chair from '.$date[2] : '', $bio[1]];
+            $people[] = [$matches[0][1], $matches[0][2], $date[1], isset($date[2]) ? 'Chair from '.$date[2] : '', $bio[1], [
+                'event'=>'report', 'year'=>2024, 'age'=>(int)$ages[$i][1], 'quote'=>$ages[$i][0],
+            ]];
         }
     } elseif ($code === 'wow') {
         preg_match_all('/^([A-Z][a-z]+ (?:\(Kathee\) )?[\w-]+) [^\n]+? (INDEPENDENT CHAIR|INDEPENDENT NON-EXECUTIVE DIRECTOR|MANAGING DIRECTOR AND CHIEF EXECUTIVE OFFICER)\nBackground and experience: (.*?)\nAppointed(?: Chair: (.*?) Appointed Director)?: ([^\n]+)/ms', $text, $rows, PREG_SET_ORDER);
@@ -51,11 +55,13 @@ function profiles(string $code, string $pdf, string $textFile): array {
     $result = [];
     foreach (explode("\f", file_get_contents($textFile)) as $offset => $text) {
         $page = $first + $offset;
-        foreach (extractBoard($code, $text) as [$name, $role, $appointed, $detail, $bio]) {
+        foreach (extractBoard($code, $text) as $record) {
+            [$name, $role, $appointed, $detail, $bio] = $record;
             $snippet = preg_replace('/^(.{1,200})\s.*$/u', '$1…', clean($bio));
             $result[$name] = compact('company', 'name', 'role', 'appointed', 'detail', 'snippet', 'page') + [
                 'year' => 2024, 'source' => MIRROR.$code.'_2024.pdf#page='.$page,
             ];
+            if (isset($record[5])) $result[$name]['age_observations'] = [$record[5]];
         }
     }
     if (count($result) !== $expected) throw new RuntimeException("Check $code extraction, found ".count($result)." of $expected");

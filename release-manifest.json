@@ -1,8 +1,8 @@
 {
     "version": 2,
     "files": {
-        "public/index.php": "b38c4f0fe04f9d5ac2d40f032c5ee94fd34aaf24908aecf0713236cf3a651ded",
-        "snapshot.json": "59ca313d8808dde9e50a0c0cb47be91675075f6ed1b3297c321126cc65913272"
+        "public/index.php": "ab7e7e15561df23c67b4a3d1ce4c452070f9ff45cb68697dc12016c3f433b6b1",
+        "snapshot.json": "40972b66f4f54a9eb47e7e4bbb62ff7e8049e07d94531901daacf3a1e53b704f"
     },
     "bootstrap": {
         "path": "loader.php",

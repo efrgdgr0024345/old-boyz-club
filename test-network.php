@@ -76,4 +76,30 @@ verifyRank(abs($on['Leader']['points']-$off['Leader']['points']-1.5)<1e-9
     && !$on['Peer']['awards'] && $on['Leader']['mass']>$off['Leader']['mass'],
     'A single issuer-weighted CEO bonus changes PageRank without duplicating years or crediting another company');
 verifyRank(array_keys(array_filter($results,static fn($row)=>$row['awards']))===['804f09688e2eb3b2']
-    && $results['804f09688e2eb3b2']['awards']===['MGL'=>0.5], 'Only the documented Group CEO transition earns a star');
+    && $results['804f09688e2eb3b2']['awards']===['MGL'=>0.5], 'Only the documented Group CEO transition receives credit');
+
+// A–B–C path with service prior (1, 2, 3)/6. The middle receives all
+// outgoing mass from both endpoints, so b=(1-d)/3 + d*(1-b).
+$path = boardGraph([term('A','X',2024,2024),term('B','X',2024,2024),
+    term('B','Y',2024,2024),term('C','Y',2022,2024)], []);
+$params = boardWeights(['flow'=>85,'tenure'=>0],$path['companies']);
+$walk = rankBoards($path,$params);
+$middle = (0.15/3+0.85)/1.85;
+verifyRank(abs($walk['B']['mass']-$middle)<1e-10 &&
+    abs($walk['A']['mass']-(0.15/6+0.85*$middle/2))<1e-10 &&
+    $walk['B']['iterations']>2, 'Three-person feedback matches the exact PageRank solution');
+foreach ($walk as $node) {
+    verifyRank(abs(array_sum($node['incoming'])-$node['network'])<1e-10, 'Incoming contributions reconcile');
+}
+$aged = term('D','X',2020,2024);
+$aged['age_observations'] = [
+    ['age'=>21,'year'=>2020,'event'=>'ceo_appointment','quote'=>'appointed CEO at age 21'],
+    ['age'=>19,'year'=>null,'event'=>'board_appointment','quote'=>'joined the board at 19'],
+];
+$evidence = boardGraph([$aged],[])['people']['D']['ages'];
+verifyRank($evidence[0]['birth_min']===1998 && $evidence[0]['birth_max']===1999 &&
+    $evidence[1]['birth_min']===null, 'Age observations preserve uncertain dates');
+$withoutAge = $real;
+foreach ($withoutAge['people'] as &$profile) unset($profile['ages']);
+unset($profile);
+verifyRank(rankBoards($withoutAge,boardWeights([],$real['companies']))===$results, 'Removing age observations leaves all scores unchanged');

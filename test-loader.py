@@ -110,6 +110,9 @@ with tempfile.TemporaryDirectory() as tmp:
             ceo = request('?network=1&person=804f09688e2eb3b2')
             assert 'Director to CEO · Macquarie Group' in ceo and '+0.50 service points in 2018' in ceo
             assert '+0.00 service points in 2018' in request('?network=1&person=804f09688e2eb3b2&ceo=0')
+            assert 'Network contributions' in ceo and '★' not in ceo
+            age = request('?network=1&person=2cbf2490a693e23e')
+            assert 'Age 48 · 2024' in age and '1975–1976' in age and 'Age: 48 years' in age
             assert 'Scott Perkins' in request('?network=1&company=WOW')
             assert '9 calendar years' in request('?network=1&company=BHP&person=' +
                 hashlib.sha256(b'BHP Group\0Ken MacKenzie').hexdigest()[:16])

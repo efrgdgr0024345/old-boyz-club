@@ -19,11 +19,23 @@ Board seats include chairs and executive directors. Secretary-only roles are exc
 
 ## Director to CEO
 
-A gold star marks a verified sequence. Enter the CEO start in `ceo_appointed` on a sourced appointment row for the **same company and person**. Check both dates against the source. Use month and year or day, month and year. The earliest possible CEO date must follow the latest possible director start and fall within the observed service years. A title alone, simultaneous starts, overlapping date uncertainty and missing dates earn no credit.
+Enter the CEO start in `ceo_appointed` on a sourced appointment row for the **same company and person**. Check both dates against the source. Use month and year or day, month and year. The earliest possible CEO date must follow the latest possible director start and fall within the observed service years. A title alone, simultaneous starts, overlapping date uncertainty and missing dates earn no credit.
 
-The CEO bonus enters the service total before PageRank. It is the company multiplier times the chosen percentage, credited once per person and issuer in the transition year. Repeated reports and later CEO years earn no additional bonus. Set the percentage to zero to keep the star while disabling the score effect.
+The CEO bonus enters the service total before PageRank. It is the company multiplier times the chosen percentage, credited once per person and issuer in the transition year. Repeated reports and later CEO years earn no additional bonus. Set the percentage to zero to disable its score effect.
 
 [Page 29](https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/mqg_2024.pdf#page=29) records Shemara Wikramanayake as a Macquarie Group director from August 2018 and CEO from December 2018. The Group sample includes only eight directors whose Bank biographies explicitly confirm Group seats. It is a partial roster. The Group CEO appointment earns no bonus at the Bank.
+
+## Age evidence
+
+Each sourced appointment record can carry an `age_observations` list. The person's stable ID, company, URL and page come from the parent record. Preserve observations separately across reports. A report age describes the report year, even if the appointment happened much earlier. The pinned CBA extractor reads nine explicit age fields on PDF pages 47 and 48.
+
+An illustrative event record could read as follows.
+
+```json
+{"event":"ceo_appointment","age":21,"year":2020,"quote":"appointed CEO at age 21"}
+```
+
+Allowed events are `report`, `board_appointment` and `ceo_appointment`. Only attach a narrative claim after confirming who it describes and what event the age refers to. Use a null year for undated claims. Given age A in year Y, the birth year could be Y − A − 1 or Y − A. No precise birth date or education history is inferred. Age never enters the scoring calculation.
 
 ## Model and defaults
 
@@ -46,3 +58,7 @@ Stop when the sum of absolute differences is below 1e-11 or after 200 steps. The
 These are relative model scores. Incomplete records, especially snapshot-only observations, can substantially lower scores. A rise in rank can coincide with a lower score if the leader gains more. The model pools historical and recent evidence and cannot establish current authority, family relationships or favouritism. The Macquarie Bank and Group boards are related entities. Their overlapping memberships contribute to both service and repeat ties, so high scores may reflect group structure.
 
 Run `php test-network.php` for scoring checks and `python3 test-loader.py` for the installed interface.
+
+## Reading a person's contributions
+
+Expand **Network contributions** to see both directions of the final update. For a link from i to j, the displayed contribution is the damping factor times i’s previous probability times the fraction of i’s outgoing link weight going to j, scaled by the same factor as the scores. Network mass can travel through multiple colleagues and return to the original person. The 85% preset uses conventional PageRank damping with our service-based restart distribution. The prior and edge weights make this personalized PageRank.

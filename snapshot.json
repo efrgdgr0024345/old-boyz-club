@@ -141,7 +141,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47",
         "company_id": "CBA",
-        "person_id": "2cbf2490a693e23e"
+        "person_id": "2cbf2490a693e23e",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 48,
+                "quote": "Age: 48 years"
+            }
+        ]
     },
     {
         "company": "Commonwealth Bank of Australia",
@@ -153,7 +161,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47",
         "company_id": "CBA",
-        "person_id": "ed2ba53ef8807eb3"
+        "person_id": "ed2ba53ef8807eb3",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 60,
+                "quote": "Age: 60 years"
+            }
+        ]
     },
     {
         "company": "Commonwealth Bank of Australia",
@@ -165,7 +181,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47",
         "company_id": "CBA",
-        "person_id": "9eddc8b0572378db"
+        "person_id": "9eddc8b0572378db",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 61,
+                "quote": "Age: 61 years"
+            }
+        ]
     },
     {
         "company": "Commonwealth Bank of Australia",
@@ -177,7 +201,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47",
         "company_id": "CBA",
-        "person_id": "b632e709f5c7ab03"
+        "person_id": "b632e709f5c7ab03",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 53,
+                "quote": "Age: 53 years"
+            }
+        ]
     },
     {
         "company": "Commonwealth Bank of Australia",
@@ -189,7 +221,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47",
         "company_id": "CBA",
-        "person_id": "bbfa7e4ede25fbd6"
+        "person_id": "bbfa7e4ede25fbd6",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 63,
+                "quote": "Age: 63 years"
+            }
+        ]
     },
     {
         "company": "Commonwealth Bank of Australia",
@@ -201,7 +241,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=48",
         "company_id": "CBA",
-        "person_id": "e66e95e78a32f500"
+        "person_id": "e66e95e78a32f500",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 64,
+                "quote": "Age: 64 years"
+            }
+        ]
     },
     {
         "company": "Commonwealth Bank of Australia",
@@ -213,7 +261,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=48",
         "company_id": "CBA",
-        "person_id": "9e4bc8dc5b473fbd"
+        "person_id": "9e4bc8dc5b473fbd",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 65,
+                "quote": "Age: 65 years"
+            }
+        ]
     },
     {
         "company": "Commonwealth Bank of Australia",
@@ -225,7 +281,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=48",
         "company_id": "CBA",
-        "person_id": "c3985a529210a52f"
+        "person_id": "c3985a529210a52f",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 63,
+                "quote": "Age: 63 years"
+            }
+        ]
     },
     {
         "company": "Commonwealth Bank of Australia",
@@ -237,7 +301,15 @@
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=48",
         "company_id": "CBA",
-        "person_id": "8b74436276df5fd7"
+        "person_id": "8b74436276df5fd7",
+        "age_observations": [
+            {
+                "event": "report",
+                "year": 2024,
+                "age": 59,
+                "quote": "Age: 59 years"
+            }
+        ]
     },
     {
         "company": "Woolworths Group",

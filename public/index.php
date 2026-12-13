@@ -193,6 +193,21 @@ function boardGraph(array $snapshot, array $boards): array {
         if (!isset($row['ticker']) && preg_match('~director|chair~i', $row['role'])) {
             $seat($row['company_id'], $row['company'], $row['roster_label'] ?? $row['year'].' annual report', $row['person_id'],
                 $row['name'], $row['role'], $row['appointed'], $row['source'], $row['detail'], $row['ceo_appointed'] ?? '');
+            foreach ($row['age_observations'] ?? [] as $observation) {
+                $age = $observation['age'] ?? null;
+                $year = $observation['year'] ?? null;
+                if (!is_int($age) || $age < 0 || $age > 125 ||
+                    ($year !== null && (!is_int($year) || $year < 1800 || $year > $row['year'])) ||
+                    !in_array($observation['event'] ?? null, ['report','ceo_appointment','board_appointment'], true) ||
+                    empty($observation['quote']) || empty($row['source'])) {
+                    throw new RuntimeException('Invalid age evidence');
+                }
+                $people[$row['person_id']]['ages'][] = [
+                    'company'=>$row['company'], 'source'=>$row['source'], 'age'=>$age,
+                    'year'=>$year, 'event'=>$observation['event'], 'quote'=>$observation['quote'],
+                    'birth_min'=>$year === null ? null : $year-$age-1, 'birth_max'=>$year === null ? null : $year-$age,
+                ];
+            }
         }
     }
     foreach ($boards as $ticker => $board) {
@@ -275,6 +290,7 @@ function rankBoards(array $graph, array $weights): array {
             $next[$id] += $restart*$share;
             $delta += abs($next[$id]-$rank[$id]);
         }
+        $previousRank = $rank;
         $rank = $next;
         if ($delta < 1e-11) break;
     }
@@ -287,6 +303,12 @@ function rankBoards(array $graph, array $weights): array {
             'awards' => $awards[$id] ?? [],
             'years' => $breakdown[$id], 'iterations' => $iteration, 'mass' => $mass,
         ];
+    }
+    // Reconstruct the exact final update, without using rounded display scores.
+    foreach ($transition as $from => $links) {
+        foreach ($links as $to => $share) {
+            $scores[$to]['incoming'][$from] = $scale*$flow*$previousRank[$from]*$share;
+        }
     }
     uasort($scores, static fn($a,$b) => $b['score'] <=> $a['score']);
     $previous = null;
@@ -317,8 +339,11 @@ if (isset($_GET['network'])) {
     usort($ids, static fn($a,$b) => $scores[$a]['place'] <=> $scores[$b]['place']);
     $id = is_string($_GET['person'] ?? null) && isset($list[$_GET['person']]) ? $_GET['person'] : $ids[0];
     $person = $list[$id];
+    $incoming = $scores[$id]['incoming'] ?? [];
+    arsort($incoming);
     $boardCount = count(array_unique(array_column($person['seats'],'code')));
     $score = $scores[$id];
+    $classic = ['network'=>1,'company'=>$choice,'person'=>$id,'flow'=>85] + $weights;
     ksort($person['years']);
     usort($person['seats'], static fn($a,$b) => $a['first'] <=> $b['first']);
     $peers = $graph['edges'][$id] ?? [];
@@ -355,8 +380,8 @@ button:hover{background:#0f3846}summary{cursor:pointer;color:#164d60;font-weight
 details{margin-top:12px}.multipliers-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .multipliers-grid label{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .multipliers-grid input{width:74px;flex:none}.adjust{color:#52656b;font-size:14px}
-.star{color:#996000}a[aria-current=true] .star{color:#ffd36e}
-.promotion{background:#fff4d6;border-left:3px solid #dc9d16;padding:12px;border-radius:6px;color:#503b12}
+.peer{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #d9e3dd;font-variant-numeric:tabular-nums}.peer span{flex:none}
+.promotion{background:#edf5f3;border-left:3px solid #468174;padding:12px;border-radius:6px;color:#24453a}
 .controls label{flex:1;min-width:145px}
 .score strong{font:normal 40px Georgia;color:#164d60}small{color:#416065;font:600 12px monospace}
 .split,.year{font-variant-numeric:tabular-nums;font-size:14px}.split span{border-radius:6px;padding:6px 12px;background:#e0efeb}
@@ -389,8 +414,10 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <?php endforeach ?></div></details>
 </form>
 <details><summary>How the score works</summary>
+<p><a href="?<?=e(http_build_query($classic))?>">Try the classic 85% PageRank damping factor</a> with your applied weights. The default here is 35% to give more weight to documented service.</p>
 <p>Each calendar year on a board earns its company weight. The tenure bonus adds a percentage of that weight for each consecutive prior year on the same board, capped at nine increases. A break resets it. With a 10% bonus, three years at 1× earn 1 + 1.1 + 1.2 points.</p>
-<p><span class="star">★</span> A verified move from director to CEO at the same company earns a one-time bonus in the appointment year. At 50%, a 1× company adds 0.5 service points before ranking. Set this to 0 to remove the bonus. Simultaneous appointments and uncertain sequences earn no bonus.</p>
+<p>A verified move from director to CEO at the same company earns a one-time bonus in the appointment year. At 50%, a 1× company adds 0.5 service points before ranking. Set this to 0 to remove the bonus. Simultaneous appointments and uncertain sequences earn no bonus.</p>
+<p>Personalized PageRank starts with everyone’s share of weighted service points, including CEO transitions. At each step, a director passes the network share of their score to colleagues, divided by link weight. The rest comes from service. A colleague’s score can flow back through other directors and affect the original person again.</p>
 <p>Network share controls how much score flows between fellow directors at each step. A pair gets one link for their first shared company and the repeat percentage for each additional company. Set network share to zero for service alone. Scores settle after <?=$score['iterations']?> iterations in this scenario.</p>
 <p>The top score is 100. Company filters keep the global ranking. Bookmark the URL after recalculating to retain your weights. Scores reflect the records available and cannot establish personal power or favouritism.</p>
 </details>
@@ -403,23 +430,38 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <?php endforeach ?></nav>
 <nav aria-label="People"><h3>People · score</h3>
 <?php foreach ($ids as $key): ?>
-<a class="line" href="<?=$link($choice,$key)?>#profile" aria-current="<?=$id===$key?'true':'false'?>"><span><?=e($people[$key]['name'])?><?php if (!empty($people[$key]['promotions'])): ?> <span class="star" role="img" aria-label="Director became CEO" title="Director became CEO">★</span><?php endif ?></span> <b><?=number_format($scores[$key]['score'],1)?></b></a>
+<a class="line" href="<?=$link($choice,$key)?>#profile" aria-current="<?=$id===$key?'true':'false'?>"><span><?=e($people[$key]['name'])?></span> <b><?=number_format($scores[$key]['score'],1)?></b></a>
 <?php endforeach ?></nav>
 <article id="profile">
 <div class="score"><div><small>RANK <?=$score['place']?> OF <?=count($people)?></small><h2><?=e($person['name'])?></h2></div><strong><?=number_format($score['score'],1)?></strong></div>
 <div class="split"><span>Service <b><?=number_format($score['service'],1)?></b></span><span>Network <b><?=number_format($score['network'],1)?></b></span></div>
+<details class="contributions"><summary>Network contributions · <?=$score['iterations']?> iterations</summary>
+<p>Each row shows points received from a colleague and points passed back in the final calculation. Received points add up to the network component before rounding.</p>
+<?php foreach ($incoming as $peer => $amount): ?>
+<div class="peer"><a href="<?=$link('', $peer)?>#profile"><?=e($people[$peer]['name'])?></a><span>In <?=number_format($amount,2)?> · Out <?=number_format($scores[$peer]['incoming'][$id],2)?></span></div>
+<?php endforeach ?>
+<?php if (!$incoming): ?><p>No shared board records.</p><?php endif ?>
+</details>
 <?php if ($scenario): ?><p>Default rank <?=$baseline[$id]['place']?> · Default score <?=number_format($baseline[$id]['score'],1)?> · Rank and score can move in different directions as the leader changes.</p><?php endif ?>
 <div class="facts"><?=count($person['years'])?> calendar <?=count($person['years'])===1?'year':'years'?> · <?=$boardCount?> board<?=$boardCount===1?'':'s'?> · <?=count($peers)?> fellow directors</div>
 <p><?=array_sum(array_map('count', $person['years']))?> board-years · <?=count($repeated)?> repeated connections across companies</p>
 <?php if (empty($person['seats'][0]['appointed'])): ?><p class="warning">Snapshot only. The appointment date is unknown, so only the observation year counts.</p><?php endif ?>
+<?php if (!empty($person['ages'])): ?>
+<details class="age"><summary>Reported age · <?=count($person['ages'])?> source record<?=count($person['ages'])===1?'':'s'?></summary>
+<?php foreach ($person['ages'] as $age): ?>
+<p><strong>Age <?=$age['age']?> · <?=$age['year'] ?? 'Year unknown'?></strong> · <?=e(['report'=>'Annual report','ceo_appointment'=>'At CEO appointment','board_appointment'=>'At board appointment'][$age['event']])?><br>
+<?php if ($age['year'] !== null): ?>Possible birth years <?=$age['birth_min']?>–<?=$age['birth_max']?> · <?php endif ?> <a href="<?=e($age['source'])?>"><?=e($age['company'])?> ↗</a><br>“<?=e($age['quote'])?>”</p>
+<?php endforeach ?>
+<p>Age is excluded from the ranking. Education dates require separate evidence.</p></details>
+<?php endif ?>
 <?php foreach ($person['promotions'] ?? [] as $code => $event): ?>
-<p class="promotion"><strong><span class="star">★</span> Director to CEO · <?=e($companies[$code])?></strong><br>
+<p class="promotion"><strong>Director to CEO · <?=e($companies[$code])?></strong><br>
 Director from <?=e($event['appointed'])?> → CEO from <?=e($event['ceo'])?><br>
 +<?=number_format($score['awards'][$code],2)?> service points in <?=$event['year']?> · <a href="<?=e($event['source'])?>">Appointment evidence ↗</a></p>
 <?php endforeach ?>
 <details class="points"><summary><?=number_format($score['points'],2)?> weighted service points · View by year</summary>
 <?php foreach ($score['years'] as $year => $seats): ?>
-<div class="year"><b><?=$year?></b> <?php foreach ($seats as $code => $points): ?><span><?=e($companies[$code])?> +<?=number_format($points,2)?><?=($person['promotions'][$code]['year'] ?? null) === $year ? ' ★' : ''?></span><?php endforeach ?></div>
+<div class="year"><b><?=$year?></b> <?php foreach ($seats as $code => $points): ?><span><?=e($companies[$code])?> +<?=number_format($points,2)?></span><?php endforeach ?></div>
 <?php endforeach ?>
 <p>Service points set the initial share before network calculations and scaling.</p></details>
 <?php foreach ($person['seats'] as $seat): ?>
