@@ -103,3 +103,13 @@ $withoutAge = $real;
 foreach ($withoutAge['people'] as &$profile) unset($profile['ages']);
 unset($profile);
 verifyRank(rankBoards($withoutAge,boardWeights([],$real['companies']))===$results, 'Removing age observations leaves all scores unchanged');
+
+$records = appointmentRows($graph,[]);
+verifyRank(count(array_filter($records,fn($r)=>$r['id']==='Solo'))===2,'New appointment after a gap counts separately');
+$twice = term('A','C',2018,2023);
+$appointments = boardGraph([$twice,$twice,term('B','C',2018,2024),term('A','D',2018,2024)],[]);
+$keys = array_keys(appointmentRows($appointments,[]));
+verifyRank(count($keys)===3,'Two reports of one start count once while distinct boards count separately');
+$classified = appointmentRows($appointments,[$keys[0]=>['gender'=>'male'],$keys[1]=>['gender'=>'female']]);
+verifyRank(appointmentCounts($classified,'year')[2018]===['female'=>1,'male'=>1,'other'=>0,'unknown'=>1],
+    'Known and unreported appointment categories stay distinct');

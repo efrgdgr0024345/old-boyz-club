@@ -4,6 +4,12 @@
 
 Open **[Stats & sources](stats.png)** at `loader.php?stats=1` for coverage, storage, last refresh activity, original document links and provider versus application limits. [Storage options and proposed database design](STORAGE.md).
 
+### Appointment demographics
+
+Open **Stats → Appointments → Review individual appointments**. Select a director and expand **Appointee gender**. In the signed-in directory, choose Female, Male or Other only if a public source explicitly reports it for the appointee, paste the HTTPS evidence link and save. Use Unreported to clear a review. The URL is a citation entered by the reviewer. The app does not verify the wording or infer gender from names, titles, photographs or aggregate figures.
+
+Stats groups dated appointments by company and start year. The same person, issuer and reported appointment date count once. Dates at different levels of precision need reconciliation before importing new records. Undated live seats are reviewable but excluded from appointment counts. The private `appointment-reviews.json` survives updates. Reviews apply only to matching records in the current dataset and never enter PageRank. Corporate disclosures under **Reported board composition** are a separate, manually reviewed sample from the linked 2024 reports.
+
 Open **Board network** to explore seven companies. Choose a person to see annual service, board colleagues, source documents and a relative score. Adjust company weights, tenure, CEO transition bonus, network share and repeat ties, then **Recalculate**. See [how scoring works and what the data covers](RANKING.md).
 
 A verified director-to-CEO transition contributes to the PageRank calculation. Expand **Network contributions** to trace incoming and outgoing points. **Reported age** shows sourced age observations where available. Select Shemara Wikramanayake to see the 2018 Macquarie Group example. The Group roster is partial and overlaps with Macquarie Bank.

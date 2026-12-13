@@ -106,6 +106,24 @@ with tempfile.TemporaryDirectory() as tmp:
             assert stats.count('Board page ↗') == 2 and stats.count('PDF pages') == 4
             assert 'bhp_2024.pdf#page=102' in stats and 'ASX via Markit' in stats
             assert '10 requests per second' in stats and '48 requests per hour' in stats
+            assert '49 dated appointments' in stats and '18 undated seats excluded' in stats
+            assert 'Female 5 · Male 8' in stats and 'Female 40% · Male 60%' in stats
+            if number == 1:
+                url = '?network=1&person=michelle-hinchliffe&flow=85'
+                profile = request(url)
+                review = dict(appointment=token(profile,'appointment'),csrf=token(profile,'csrf'),
+                              gender='female', source='https://example.org/fixture')
+                request(url,status=403,**dict(review,csrf='bad'))
+                request(url,status=422,**dict(review,source=''))
+                request(url,status=422,**dict(review,gender='invalid'))
+                saved_review = request(url,**review)
+                assert 'Review saved.' in saved_review and 'https://example.org/fixture' in saved_review
+                assert profile.split('class="score"')[1].split("\n")[0] == saved_review.split('class="score"')[1].split("\n")[0]
+            assert '<strong>1</strong>Female' in request('?stats=1')
+            if number==2 and valid:
+                profile = request(url)
+                request(url,**dict(review,csrf=token(profile,'csrf'),gender='unknown',source=''))
+                assert '<strong>49</strong>Unreported' in request('?stats=1')
             method = request('?method=1&person=michelle-hinchliffe&flow=85&w%5BBHP%5D=3')
             assert 'Michelle Hinchliffe' in method and 'd = 85%' in method and 'BHP 3×' in method
             assert method.count('class="lane"') == 6

@@ -52,3 +52,23 @@ CREATE TABLE observation (
 );
 CREATE INDEX career ON observation(person_id,observed_on);
 CREATE INDEX roster ON observation(company_id,observed_on);
+
+-- Keep reported appointment evidence separate from board-wide disclosures.
+CREATE TABLE appointment_gender (
+    person_id TEXT NOT NULL REFERENCES person,
+    company_id TEXT NOT NULL REFERENCES company,
+    appointed TEXT NOT NULL, -- empty when only a roster observation is available
+    reported_gender TEXT NOT NULL CHECK(reported_gender IN ('female','male','other')),
+    source_url TEXT NOT NULL CHECK(source_url LIKE 'https://%'),
+    reviewed_at INTEGER NOT NULL,
+    PRIMARY KEY(person_id,company_id,appointed)
+);
+CREATE TABLE board_composition (
+    company_id TEXT NOT NULL REFERENCES company,
+    period TEXT NOT NULL,
+    category TEXT NOT NULL,
+    unit TEXT NOT NULL CHECK(unit IN ('count','percent')),
+    amount REAL NOT NULL CHECK(amount>=0 AND (unit!='percent' OR amount<=100)),
+    source_url TEXT NOT NULL,
+    PRIMARY KEY(company_id,period,category,unit,source_url)
+);

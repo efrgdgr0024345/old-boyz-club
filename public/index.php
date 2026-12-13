@@ -199,7 +199,7 @@ if ($hosted) {
     $last = is_file($history) ? ObcInstaller::readJson($history) : [];
     $steps = $last['steps'] ?? [];
     $notice = $last['notice'] ?? '';
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['appointment'])) {
         if (!is_string($_POST['refresh'] ?? null) || !hash_equals($pinAccess['csrf'], $_POST['refresh'])) {
             http_response_code(403);
             exit('Please reload the directory.');
@@ -437,6 +437,71 @@ function rankBoards(array $graph, array $weights): array {
     return $scores;
 }
 
+const GENDER_LABELS = ['female'=>'Female','male'=>'Male','other'=>'Other','unknown'=>'Unreported'];
+
+function appointmentRows(array $graph, array $reviews): array {
+    $rows = [];
+    foreach ($graph['people'] as $id=>$person) {
+        foreach ($person['seats'] as $seat) {
+            // The same appointment can appear in many annual reports.
+            $key = hash('sha256',json_encode([$id,$seat['code'],$seat['appointed']],JSON_THROW_ON_ERROR));
+            $review = $reviews[$key] ?? [];
+            $rows[$key] = [
+                'id'=>(string)$id,'company'=>$seat['company'],'code'=>$seat['code'],
+                'date'=>$seat['appointed'],'year'=>$seat['appointed'] ? $seat['first'] : null,
+                'gender'=>$review['gender'] ?? 'unknown','source'=>$review['source'] ?? '',
+            ];
+        }
+    }
+    return $rows;
+}
+
+function appointmentCounts(array $rows, string $group): array {
+    $counts = [];
+    foreach ($rows as $row) {
+        $key = $row[$group] ?? 'Undated';
+        $counts[$key] ??= array_fill_keys(array_keys(GENDER_LABELS),0);
+        ++$counts[$key][$row['gender']];
+    }
+    ksort($counts);
+    return $counts;
+}
+
+$reviews = [];
+if ($hosted && (isset($_GET['network']) || isset($_GET['stats']))) {
+    $reviewFile = $home.'/appointment-reviews.json';
+    $readReviews = static fn()=>is_file($reviewFile) ? ObcInstaller::readJson($reviewFile) : [];
+    if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['appointment'])) {
+        if (!is_string($_POST['csrf'] ?? null) || !hash_equals($pinAccess['csrf'],$_POST['csrf'])) {
+            http_response_code(403);
+            exit('Reload the profile and try again.');
+        }
+        $key = $_POST['appointment'];
+        $gender = $_POST['gender'] ?? '';
+        $source = is_string($_POST['source'] ?? null) ? trim($_POST['source']) : '';
+        $row = is_string($key) ? (appointmentRows(boardGraph($snapshot,$boards),[])[$key] ?? null) : null;
+        if (!$row || !is_string($gender) || !isset(GENDER_LABELS[$gender]) ||
+            ($gender!=='unknown' && (strlen($source)>1500 || !filter_var($source,FILTER_VALIDATE_URL)
+                || parse_url($source,PHP_URL_SCHEME)!=='https' || parse_url($source,PHP_URL_USER)!==null))) {
+            http_response_code(422);
+            exit('Select a valid appointment and supply a public HTTPS source or choose Unreported. Go back to correct the entry.');
+        }
+        $guard = fopen($home.'/appointment-reviews.lock','c');
+        if (!$guard || !flock($guard,LOCK_EX)) throw new RuntimeException('Review storage unavailable');
+        try {
+            $reviews = $readReviews();
+            if ($gender==='unknown') unset($reviews[$key]);
+            else $reviews[$key] = compact('gender','source') + ['recorded'=>time(),'person_id'=>$row['id'],
+                'company_id'=>$row['code'],'appointed'=>$row['date']];
+            ObcInstaller::jsonFile($reviewFile,$reviews);
+        } finally { fclose($guard); }
+        header('Location: ?'.http_build_query(['network'=>1,'person'=>$row['id'],'saved'=>1]+array_intersect_key($_GET,
+            array_flip(['company','w','flow','tenure','ceo','repeat']))).'#appointments',true,303);
+        return;
+    }
+    $reviews = $readReviews();
+}
+
 if (PHP_SAPI === 'cli' && defined('OBC_NETWORK_TEST')) return;
 if (isset($_GET['stats'])) {
     $graph = boardGraph($snapshot,$boards);
@@ -453,7 +518,7 @@ if (isset($_GET['stats'])) {
     $snapshotBytes = filesize(__DIR__.'/../snapshot.json');
     $cacheBytes = 0;
     if ($hosted) {
-        foreach (array_merge([$cache,$history],glob($home.'/source-*.json') ?: []) as $path) {
+        foreach (array_merge([$cache,$history,$reviewFile],glob($home.'/source-*.json') ?: []) as $path) {
             if (is_file($path) && !is_link($path)) $cacheBytes += filesize($path);
         }
     }
@@ -479,12 +544,12 @@ p{margin:10px 0;color:#445f61}small{display:block;color:#536568;font-size:14px}
 summary{cursor:pointer;color:#075e62}.row:last-child{border:0;padding-bottom:0}
 .row div{flex:1 1 260px}.row b{font-size:16px}.row a{display:inline-block;padding:5px}
 table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:14px 10px;border-bottom:1px solid #dae1dd;vertical-align:top;text-align:left}
-thead{background:#edf4ed}td{width:39%}li{margin:8px 0}
+.breakdown{margin-top:14px;border-top:1px solid #dae1dd;padding-top:12px}.breakdown summary{padding:6px 0}.breakdown td{width:auto}.breakdown table{font-variant-numeric:tabular-nums}thead{background:#edf4ed}td{width:39%}li{margin:8px 0}
 @media(max-width:660px){section{padding:16px}.metrics{gap:16px;padding:18px}.metrics div{flex-basis:40%}
 .metrics strong{font-size:28px}.row{gap:4px}nav{gap:12px}thead{position:absolute;clip-path:inset(100%)}tbody,tr,td,th{display:block;width:auto}
-th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider"}td+td:before{content:"Our settings"}}
+th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider"}td+td:before{content:"Our settings"}.breakdown td{display:flex;justify-content:space-between;padding:5px 10px}.breakdown td:before{content:attr(data-label);font-weight:400}}
 </style>
-<header><b>Old Boyz Club</b><nav><a href="?">Board cards</a><a href="?network=1">Board network</a><a href="#documents">Documents ↓</a><a href="#limits">API limits ↓</a></nav></header>
+<header><b>Old Boyz Club</b><nav><a href="?">Board cards</a><a href="?network=1">Board network</a><a href="#appointments">Appointments ↓</a><a href="#documents">Documents ↓</a><a href="#limits">API limits ↓</a></nav></header>
 <main><h1>Stats &amp; sources</h1>
 <div class="metrics">
 <?php foreach (['Companies'=>count($graph['companies']),'Director profiles'=>count($graph['people']),'Colleague pairs'=>$pairs,'Board sources'=>count($reports)+count($boards)] as $label=>$value): ?>
@@ -495,7 +560,7 @@ th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider
 <div class="split">
 <section><h2>Data storage</h2>
 <b><?=$bytes($snapshotBytes+$cacheBytes)?> · active board data</b>
-<p><?=$bytes($snapshotBytes)?> release snapshot<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache and refresh log<?php endif ?>.</p>
+<p><?=$bytes($snapshotBytes)?> release snapshot<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache, reviews and refresh log<?php endif ?>.</p>
 <small>Excludes code, old releases, installer files and local imports. The hosted app stores no report PDFs.</small>
 <details><summary>How documents become records</summary>
 <p>ASX supplies the company name and ticker. PHP reads the company’s HTML in memory, extracts names and roles and checks the roster before saving both boards together.</p>
@@ -513,6 +578,55 @@ th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider
 <?php else: ?><small>Use Refresh boards on the signed-in Board cards page to record activity.</small><?php endif ?>
 <p><a href="?">Board cards →</a></p>
 </section></div>
+<section id="appointments">
+<h2>Board appointments by gender</h2>
+<?php
+$rows = appointmentRows($graph,$reviews);
+$dated = array_filter($rows,static fn($r)=>$r['year']!==null);
+$totals = array_count_values(array_column($dated,'gender'));
+?>
+<p><b><?=count($dated)?> dated appointments</b> · <?=count($rows)-count($dated)?> undated seats excluded</p>
+<div class="metrics"><?php foreach (GENDER_LABELS as $value=>$label): ?>
+<div><strong><?=$totals[$value] ?? 0?></strong><?=$label?></div>
+<?php endforeach ?></div>
+<p>A director joining two boards counts twice. Repeated reports of the same start count once. Only appointments visible in the sampled rosters are included.</p>
+<small>Unreported means no individual source is recorded. A zero can reflect missing evidence. Open a <a href="?network=1&amp;review=1#appointments">director profile</a> to review a source. Gender does not affect ranking.</small>
+<?php foreach (['year'=>'Year','code'=>'Company'] as $group=>$heading): ?>
+<details class="breakdown"><summary>By <?=strtolower($heading)?></summary>
+<table><thead><tr><th><?=$heading?></th><?php foreach (GENDER_LABELS as $label): ?><th><?=$label?></th><?php endforeach ?><th>Total</th></tr></thead>
+<tbody><?php foreach (appointmentCounts($dated,$group) as $name=>$counts): ?>
+<tr><th scope="row"><?=e((string)$name)?></th>
+<?php foreach ($counts as $category=>$count): ?><td data-label="<?=GENDER_LABELS[$category]?>"><?=$count?></td><?php endforeach ?>
+<td data-label="Total"><?=array_sum($counts)?></td></tr>
+<?php endforeach ?></tbody></table></details>
+<?php endforeach ?>
+<details class="breakdown"><summary>Review individual appointments</summary>
+<?php
+uasort($rows,static fn($a,$b)=>($b['year']<=>$a['year']) ?: strcmp($a['code'],$b['code']));
+foreach ($rows as $row): ?>
+<div class="row"><a href="?network=1&amp;review=1&amp;person=<?=rawurlencode($row['id'])?>#appointments"><?=e($graph['people'][$row['id']]['name'])?></a>
+<span><?=e($row['code'])?> · <?=e($row['date'] ?: 'Undated')?> · <?=GENDER_LABELS[$row['gender']]?></span></div>
+<?php endforeach ?>
+</details>
+<details class="breakdown" open><summary>Reported board composition</summary>
+<p>These company figures cover sitting directors. They cannot establish the gender of new appointees. Each link opens the cited PDF page.</p>
+<?php
+$documents = [];
+foreach ($reports as $url=>$report) foreach ($report['issuers'] as $issuer=>$_) $documents[$issuer]=$url;
+// Reviewed disclosures from the pinned 2024 reports. Preserve units and missing values.
+foreach ([
+    ['BHP',106,'FY24','40%','60%'], ['WOW',37,'FY24','56%','44%'],
+    ['MBL',29,'FY24','5','8'], ['CBA',29,'Jun 2024','4','5'],
+    ['CBA',29,'Jun 2023','5','5'], ['CBA',29,'Jun 2022','5','6'],
+    ['CBA',29,'Jun 2021','4','6'], ['CBA',29,'Jun 2020','5','4'],
+] as [$issuer,$page,$period,$female,$male]):
+    if (!isset($documents[$issuer]) || !str_ends_with($documents[$issuer],'_2024.pdf')) continue;
+?>
+<div class="row"><a href="<?=e($documents[$issuer])?>#page=<?=$page?>" target="_blank" rel="noreferrer"><?=$issuer?> · <?=$period?> ↗</a>
+<span>Female <?=$female?> · Male <?=$male?></span></div>
+<?php endforeach ?>
+</details>
+</section>
 <section id="documents"><h2>Source documents</h2>
 <p><?=count($boards)?> company pages and <?=count($reports)?> distinct annual reports. A report cited by several companies appears once. The PDF links point to third-party copies that have not been authenticated against issuer originals.</p>
 <?php foreach ($boards as $symbol=>$board): ?>
@@ -787,7 +901,7 @@ details{margin-top:12px}.multipliers-grid{display:grid;grid-template-columns:rep
 .multipliers-grid label{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .multipliers-grid input{width:74px;flex:none}.adjust{color:#52656b;font-size:14px}
 .peer{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #d9e3dd;font-variant-numeric:tabular-nums}.peer span{flex:none}
-.promotion{background:#edf5f3;border-left:3px solid #468174;padding:12px;border-radius:6px;color:#24453a}
+#appointments form{display:grid;gap:10px;padding:12px;background:#edf5f3;border-radius:10px}#appointments select{padding:10px;background:white;border:1px solid #93aaa9;border-radius:8px;font-size:16px}.promotion{background:#edf5f3;border-left:3px solid #468174;padding:12px;border-radius:6px;color:#24453a}
 .controls label{flex:1;min-width:145px}
 .score strong{font:normal 40px Georgia;color:#164d60}small{color:#416065;font:600 12px monospace}
 .split,.year{font-variant-numeric:tabular-nums;font-size:14px}.split span{border-radius:6px;padding:6px 12px;background:#e0efeb}
@@ -852,6 +966,26 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <div class="facts"><?=count($person['years'])?> calendar <?=count($person['years'])===1?'year':'years'?> · <?=$boardCount?> board<?=$boardCount===1?'':'s'?> · <?=count($peers)?> fellow directors</div>
 <p><?=array_sum(array_map('count', $person['years']))?> board-years · <?=count($repeated)?> repeated connections across companies</p>
 <?php if (empty($person['seats'][0]['appointed'])): ?><p class="warning">Snapshot only. The appointment date is unknown, so only the observation year counts.</p><?php endif ?>
+<details id="appointments" <?=isset($_GET['saved']) || isset($_GET['review'])?'open':''?>>
+<summary>Appointee gender · <?=count($person['seats'])?> seat records</summary>
+<?php if (isset($_GET['saved'])): ?><p role="status">Review saved.</p><?php endif ?>
+<p>Record only what a public source explicitly states for this appointee. Leave uncertain records unreported. This field has no effect on PageRank.</p>
+<?php foreach (appointmentRows($graph,$reviews) as $key=>$row): if ($row['id']!==(string)$id) continue; ?>
+<p><b><?=e($row['company'])?></b> · <?=e($row['date'] ?: 'Start unknown')?> · <?=GENDER_LABELS[$row['gender']]?>
+<?php if ($row['source']): ?><a href="<?=e($row['source'])?>" rel="noreferrer" target="_blank">Evidence ↗</a><?php endif ?></p>
+<?php if ($hosted): ?>
+<form method="post">
+<input type="hidden" name="csrf" value="<?=e($pinAccess['csrf'])?>">
+<input type="hidden" name="appointment" value="<?=$key?>">
+<label>Reported gender<select name="gender">
+<?php foreach (GENDER_LABELS as $category=>$label): ?><option value="<?=$category?>" <?=$category===$row['gender']?'selected':''?>><?=$label?></option><?php endforeach ?>
+</select></label>
+<label>Public HTTPS source · required for a reported value<input type="url" name="source" placeholder="https://" maxlength="1500" value="<?=e($row['source'])?>"></label>
+<button>Save review</button>
+</form>
+<?php endif; endforeach ?>
+<p><a href="?stats=1#appointments">View appointment totals →</a></p>
+</details>
 <?php if (!empty($person['ages'])): ?>
 <details class="age"><summary>Reported age · <?=count($person['ages'])?> source record<?=count($person['ages'])===1?'':'s'?></summary>
 <?php foreach ($person['ages'] as $age): ?>
