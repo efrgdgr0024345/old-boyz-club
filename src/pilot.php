@@ -108,6 +108,32 @@ final class PilotSource {
         return $data;
     }
 
+    // Raw PDF text can attach consecutive superscript letters to surnames.
+    // Require at least five consecutive markers before trimming any letters.
+    static function stripFootnotes(array $names): array {
+        $last=null;
+        $sequence=[];
+        $apply=static function () use (&$names,&$sequence) {
+            if (count(array_unique($sequence))>=5) {
+                foreach ($sequence as $index=>$letter) $names[$index]=substr($names[$index],0,-1);
+            }
+            $sequence=[];
+        };
+        foreach ($names as $index=>$name) {
+            $letter=substr($name,-1);
+            if (!preg_match('/^[a-z]$/D',$letter)) { $apply(); $last=null; continue; }
+            if ($last!==null && $letter!==$last && ord($letter)!==ord($last)+1) {
+                // An unannotated row may interrupt a sequence.
+                if (isset($names[$index+1]) && substr($names[$index+1],-1)===chr(ord($last)+1)) continue;
+                $apply();
+            }
+            $sequence[$index]=$letter;
+            $last=$letter;
+        }
+        $apply();
+        return array_values(array_unique($names));
+    }
+
     // Table rows identify service during the reporting period. They do not prove
     // a start date, full-year overlap or membership at the end of the year.
     static function attendance(array $pages): ?array {
@@ -132,10 +158,11 @@ final class PilotSource {
                 if (preg_match('/^[A-Z][a-z]+$/',$prior) && preg_match('/^[A-Z][\pL\x27-]+(?: A[OMC])?$/u',$name)) $name=$prior.' '.$name;
                 if (!str_contains($name,' ') || preg_match('/director|committee|board|meetings|other|total|financial|attendance|held|chair|report|benefits|remuneration|executive|company|number|year|group|limited|share|audit|risk|governance|capital|million|cost|fees|salary|review|section|management|entitled|independent|interest|balance|performance|note |\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i',$name)) continue;
                 if (!preg_match('/^[A-Z][\pL.\x27-]*(?: (?:[A-Z][\pL.\x27-]*|van|de|von|der)){1,5}$/uD',$name)) continue;
+                if (!preg_match('/[a-z]/',$name)) continue; // A line of honours alone is not a name.
                 $names[$name]=true;
             }
             if (count($names)>=5 && count($names)<=20 && count($names)>count($best)) {
-                $best=array_keys($names);
+                $best=self::stripFootnotes(array_keys($names));
                 $pageNo=$n+1;
             }
         }
@@ -147,6 +174,7 @@ final class PilotSource {
 final class Pilot {
     public PDO $db;
     public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch']) {
+        if (is_link($home.'/coverage.sqlite') || is_link($home.'/coverage.lock')) throw new RuntimeException('Unsafe crawler storage');
         $this->db = new PDO('sqlite:'.$home.'/coverage.sqlite',null,null,[
             PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
         ]);
@@ -216,6 +244,9 @@ final class Pilot {
         $data=[];
         $ranking=[];
         try {
+            if ($stage==='extract' && $this->sql("SELECT 1 FROM jobs WHERE pdf=? AND digest IS NOT NULL AND (year!=? OR place!=?)",[$url,$year,$place])->fetchColumn()) {
+                throw new RuntimeException('PDF already retrieved for another company or year. Check the source.');
+            }
             if ($stage==='extract' && !pdfReader()) throw new RuntimeException('PDF linked. Poppler pdftotext and PHP proc_open are required for extraction.');
             ($this->transfer)($url,$file);
             $size=filesize($file);
@@ -235,10 +266,10 @@ final class Pilot {
                     $next='extract';
                     break;
                 case 'extract':
-                    $data['digest']=$hash;
                     if ($this->sql("SELECT 1 FROM jobs WHERE digest=? AND (year!=? OR place!=?)",[$hash,$year,$place])->fetchColumn()) {
                         throw new RuntimeException('Same PDF appeared for another company or year. Check the source.');
                     }
+                    $data['digest']=$hash;
                     $data+=PilotSource::extract($file,$year);
                     $status='found';
             }

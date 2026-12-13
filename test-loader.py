@@ -149,14 +149,22 @@ with tempfile.TemporaryDirectory() as tmp:
                 hashlib.sha256(b'BHP Group\0Ken MacKenzie').hexdigest()[:16])
             page = request('?installer=1')
         assert 'up to date' in request('?installer=1', action='check', csrf=token(page, 'csrf'))
+        crawler = request("?crawler=1")
+        assert "Start collection" in crawler and "Board coverage" in crawler
+        request("?crawler=1", task="start", csrf="bad", status=403)
+        assert subprocess.check_output(["php", str(loader), "--crawl"]).strip()==b"idle"
+        assert len(json.loads(request("?crawler=1&export=1"))["jobs"])==3
+        assert 'value="pause"' in request('?crawler=1',task='start',csrf=token(crawler,'csrf'))
+        assert 'Resume' in request('?crawler=1',task='pause',csrf=token(crawler,'csrf'))
+        assert subprocess.check_output(["php", str(loader), "--crawl"]).strip()==b"paused"
         docpage = request('?documents=1')
         assert 'Download &amp; process boards' in docpage
         request('?documents=1',report='bhp',refresh='bad',status=403)
         request('?documents=1',report='../not-a-report',refresh=token(docpage,'refresh'),status=422)
-        for query in ['', '?stats=1','?method=1','?archive=1','?network=1','?documents=1']:
+        for query in ['', '?crawler=1','?stats=1','?method=1','?archive=1','?network=1','?documents=1']:
             nav = request(query).split('<nav aria-label="Main">')[1].split('</nav>')[0]
             assert nav.count('aria-current="page"')==1
-            assert re.findall('>([^<]+)</a>',nav)==['Board cards','Board network','Documents','2024 archive','Stats','How PageRank works']
+            assert re.findall('>([^<]+)</a>',nav)==['Board cards','Board network','Crawler','Documents','2024 archive','Stats','How PageRank works']
         if os.getenv('OBC_TEST_REPORTS')=='1':
             assert 'PDF processing is unavailable' not in docpage
             for report in ('bhp','cba','wow'):

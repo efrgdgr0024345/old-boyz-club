@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 // Adapted from efrgdgr0024345/AIcontrol loader at 7fedb46a.
-if (PHP_SAPI === 'cli' && !defined('OBC_LOADER_TEST')) {
+if (PHP_SAPI === 'cli' && !defined('OBC_LOADER_TEST') && ($argv[1] ?? '')!=='--crawl') {
     if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) define('OBC_IMPORT', true);
     require_once __DIR__.'/import.php';
     return;
@@ -1322,6 +1322,31 @@ final class ObcInstaller
             throw new RuntimeException('Health check failed; previous code restored. Private data was retained.', 0, $error);
         }
     }
+}
+
+if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--crawl') {
+    umask(0077);
+    $marker = __DIR__.'/.obc-location.php';
+    if (!is_file($marker) || is_link($marker) || (fileperms($marker)&0777)!==0600) {
+        fwrite(STDERR,"Install through the PIN-protected loader first.\n");
+        exit(1);
+    }
+    $raw=file_get_contents($marker);
+    if (!str_starts_with($raw,ObcInstaller::LOCATION_PREFIX)) exit(1);
+    $config=json_decode(substr($raw,strlen(ObcInstaller::LOCATION_PREFIX)),true,32,JSON_THROW_ON_ERROR);
+    $home=ObcInstaller::home($config['home'],[__DIR__,...$config['roots']]);
+    $lock=ObcInstaller::deploymentLock($home);
+    $current=ObcInstaller::readJson($home.'/current.json');
+    $release=$home.'/releases/'.ObcInstaller::sha($current['sha']);
+    ObcInstaller::verify($release,$current['manifest_hash']);
+    define('OBC_NETWORK_TEST',true);
+    require $release.'/public/index.php';
+    fclose($lock);
+    $pilot=new Pilot($home);
+    // Only advance a run explicitly started on the signed-in Crawler page.
+    $pilot->command('step');
+    echo $pilot->state()."\n";
+    exit;
 }
 
 if (defined('OBC_LOADER_TEST')) {

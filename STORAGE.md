@@ -1,6 +1,14 @@
 # Document storage
 
-## Today
+## Crawler
+
+The signed-in Crawler tab creates `coverage.sqlite` under the installation’s private home, outside the release directory. Keep this file in private backups. The CLI and web worker share one file lock and one queue. The run table holds the state and earliest permitted restart. Jobs with place zero represent annual holdings. The other jobs are keyed by year and rank, unique by ticker in that year. An unavailable holdings file leaves ten unknown slots. A dash in a verified year means outside the selected holdings.
+
+Jobs store stage, outcome, reason, checked time, issuer, fund weight, announcement and PDF links, hash, page and provisional names. Events retain each completed attempt including failed stages, time, URL, reason, available size and hash. The UI shows the last 300 events. The JSON export includes all events. An interrupted running step is eligible again. Completed rows survive updates and retries. Reports are temporary, so a failed extraction may need a fresh transfer. A repeated PDF hash across different jobs raises a gap for review. A hard kill can leave a temporary file.
+
+Attendance extraction uses Poppler text and heuristics. It may miss rows, misread footnotes or select a partial table. Compare the linked PDF before relying on a name. Exact printed names match only within one ticker. A new spelling can split identities. Dates, concurrent service, full membership, gender and executive transitions require independent evidence.
+
+## Board cards and Documents
 
 The hosted PHP release uses a reviewed JSON snapshot and private JSON cache. The ASX endpoint returns company names and symbols. The issuer websites supply the board lists. PHP reads the HTML in memory and validates the names, roles, director count, chair and CEO before publishing both boards. The most recent successful refresh replaces earlier cards. Preserve historical observations separately before expanding the pilot.
 

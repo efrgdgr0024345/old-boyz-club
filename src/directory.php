@@ -189,6 +189,10 @@ $hosted = defined('OBC_DIRECTORY');
 $styleNonce ??= base64_encode(random_bytes(18));
 $usingSaved = false;
 $notice = '';
+if (isset($_GET['crawler']) && PHP_SAPI!=='cli') {
+    crawlerPage($hosted ? $home : null,$pinAccess['csrf'] ?? null,$styleNonce);
+    return;
+}
 if ($hosted) {
     $cache = $home.'/boards.json';
     if (is_file($cache)) {
@@ -585,6 +589,9 @@ th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider
 <section><h2>Data storage</h2>
 <b><?=$bytes($snapshotBytes+$cacheBytes)?> · active board data</b>
 <p><?=$bytes($snapshotBytes)?> release snapshot<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache, extracts, reviews and refresh log<?php endif ?>.</p>
+<?php if ($hosted && is_file($home.'/coverage.sqlite')): ?>
+<p><a href="?crawler=1">Historical crawler</a> · <?=$bytes(filesize($home.'/coverage.sqlite'))?> private SQLite database, counted separately. Provisional names are excluded from the totals above.</p>
+<?php endif ?>
 <small>Excludes code, old releases, installer files and local imports. The hosted app keeps no permanent PDF copies.</small>
 <details><summary>How documents become records</summary>
 <p>ASX supplies the company name and ticker. PHP reads the company’s HTML in memory, extracts names and roles and checks the roster before saving both boards together.</p>
@@ -674,6 +681,7 @@ foreach ([
 <tr><th>Issuer websites</th><td>No confirmed public quota.</td><td>One HTML page per company, cached for 1 hour. Conditional requests when supported.</td></tr>
 <tr><th>PDF mirror</th><td>No confirmed raw file quota.</td><td>Three pinned reports, one PDF job at a time, 80 MB per download, 1 second before each transfer.</td></tr>
 <tr><th><a href="https://www.sec.gov/about/developer-resources" rel="noreferrer">SEC EDGAR ↗</a></th><td>10 requests per second per user across machines.</td><td>Optional offline import. One submissions lookup and up to three BHP filings. Wait 1 second before each transfer.</td></tr>
+<tr><th><a href="?crawler=1">IOZ / ASX crawler</a></th><td>No confirmed public quota. Check provider terms before running.</td><td>30 company-years · one transfer per step · 1 s delay · 80 MB per PDF · 450 pages. HTTP 401, 403 or 429 pauses collection for at least 15 minutes.</td></tr>
 <tr><th><a href="https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api" rel="noreferrer">GitHub REST ↗</a></th><td>Typically 60 requests per hour per IP without authentication or 5,000 per hour per authenticated user. Secondary limits apply.</td><td>Installer only. Three calls per release check and usually two more to install. 10 MiB per response.</td></tr>
 </tbody></table>
 <p><b>Shared web refresh limits</b></p>

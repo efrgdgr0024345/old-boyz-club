@@ -1,0 +1,65 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== "cli") exit;
+define('OBC_NETWORK_TEST',true);
+require __DIR__.'/public/index.php';
+
+function expectPilot(bool $result): void {
+    if (!$result) throw new RuntimeException('Failed check at '.debug_backtrace()[0]['line']);
+}
+function holdings(string $day): string {
+    $csv='Fund Holdings as of '.date('d-M-Y',strtotime($day))."\n";
+    for ($i=100;$i<260;$i++) $csv.="A$i,Company $i,Sector,Equity,$i,1.2,,,,,ASX - All Markets\n";
+    return $csv;
+}
+try {
+    PilotSource::ranking(holdings('20231229'),2025);
+    expectPilot(false);
+} catch (RuntimeException $ex) { expectPilot(str_contains($ex->getMessage(),'date')); }
+$report='<a href="displayAnnouncement.do?display=pdf&amp;idsId=123">2023 Annual Report</a>';
+expectPilot(str_contains(PilotSource::report('(RIO) 01/01/2024 '.$report,'RIO',2023)['listing'],'123'));
+$table="Board of directors meetings held\nJane Brown 12 12\nAlan Smith 10 12\nJim White 11 12\nLucy Black 10 10\nAndrew Mills 6/6\nRisk Committee 10 10";
+$result=PilotSource::attendance(['',$table]);
+expectPilot($result['page']===2 && count(json_decode($result['people']))===5);
+expectPilot(PilotSource::stripFootnotes(['One Testd','Two King','Three Namee','Four Examplef','Five Testg','Six Testh','Seven Testh'])
+    ===['One Test','Two King','Three Name','Four Example','Five Test','Six Test','Seven Test']);
+expectPilot(!PilotSource::attendance(['Board of directors meetings held']));
+$home=sys_get_temp_dir().'/pilot-'.bin2hex(random_bytes(8));
+mkdir($home,0700);
+try {
+    $requests=[];
+    $pilot=new Pilot($home,function($url,$file) use (&$requests) {
+        $requests[]=$url;
+        if (count($requests)===4) throw new RuntimeException('Source returned HTTP 429',429);
+        file_put_contents($file,str_starts_with($url,PilotSource::FUND) ? holdings(substr($url,-8)) : 'No results');
+    });
+    $pilot->command('start');
+    $pilot->command('step');
+    $pilot->command('pause');
+    $pilot->command('step');
+    expectPilot(count($requests)===1 && $pilot->jobs()[1]['symbol']==='A259');
+    $pilot->command('start');
+    for ($i=0;$i<3;$i++) $pilot->command('step');
+    $pilot->command('retry');
+    expectPilot($pilot->state()==='paused' && count($pilot->jobs())===33);
+    $pilot->sql('UPDATE run SET pause_until=0');
+    $pilot->command('start');
+    for ($i=0;$i<35;$i++) $pilot->command('step');
+    expectPilot($pilot->state()==='finished' && count($requests)===33);
+    expectPilot($pilot->sql("SELECT COUNT(*) FROM jobs WHERE status='gap'")->fetchColumn()===30);
+    $pilot->command('retry');
+    $pilot->command('step');
+    expectPilot($requests[33]===$requests[3] && $pilot->sql('SELECT COUNT(*) FROM events')->fetchColumn()===34);
+    expectPilot(!glob($home.'/pilot-*'));
+    $pilot->sql("UPDATE jobs SET status='found',stage='extract',pdf=?,people=?,page=2,digest=? WHERE year=2025 AND place=1",
+        ['https://announcements.asx.com.au/asxpdf/20250101/pdf/report.pdf',$result['people'],str_repeat('a',64)]);
+    $pilot->sql("UPDATE jobs SET stage='extract',pdf=(SELECT pdf FROM jobs WHERE year=2025 AND place=1) WHERE year=2025 AND place=2");
+    $pilot->command('step');
+    expectPilot(count($requests)===34 && str_contains($pilot->jobs()[2]['reason'],'already retrieved'));
+    expectPilot(count(pilotGraph($pilot->jobs()))===5);
+    echo "Crawler dates, tables, queue, retry, cooldown and history passed.\n";
+} finally {
+    unset($pilot);
+    foreach (glob($home.'/*') as $path) unlink($path);
+    rmdir($home);
+}

@@ -32,13 +32,13 @@ summary{cursor:pointer}
 .site nav a[aria-current=page]{background:var(--teal);color:white}
 .site .account a{font-size:13px;color:var(--muted)}
 .subnav{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font-size:14px}
-@media(max-width:1120px){.site{flex-wrap:wrap;gap:12px}.site nav{order:3;width:100%;justify-content:space-between}}
-@media(max-width:740px){body{padding-inline:14px}.site{margin-bottom:22px;padding:12px 0}.site nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));font-size:13px;gap:4px}.site nav a{padding:10px 2px;white-space:normal;display:grid;place-items:center;height:100%;background:#e9eeea}.site .account a{padding:10px 6px}.site .brand{font-size:21px}}
+@media(max-width:1190px){.site{flex-wrap:wrap;gap:12px}.site nav{order:3;width:100%;justify-content:space-between}}
+@media(max-width:890px){body{padding-inline:14px}.site{margin-bottom:22px;padding:12px 0}.site nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));font-size:13px;gap:4px}.site nav a{padding:10px 2px;white-space:normal;display:grid;place-items:center;height:100%;background:#e9eeea;overflow-wrap:anywhere}.site nav a:last-child{grid-column:span 2}.site .account a{padding:10px 6px}.site .brand{font-size:21px}}
 <?php
 }
 
 function pageNav(string $active, array $scenario=[]): void {
-    $tabs = ['cards'=>'Board cards','network'=>'Board network','documents'=>'Documents',
+    $tabs = ['cards'=>'Board cards','network'=>'Board network','crawler'=>'Crawler','documents'=>'Documents',
         'archive'=>'2024 archive','stats'=>'Stats','method'=>'How PageRank works'];
 ?>
 </style>
