@@ -11,27 +11,42 @@ jobs:
       - run: pip install requests beautifulsoup4
       - shell: python
         run: |
-          import requests,re,time
+          import requests,re,time,io,csv,subprocess
           from bs4 import BeautifulSoup
-          def out(*a): print('::notice::'+re.sub(r'\s+',' ',' '.join(map(str,a)))[:2400])
+          def out(*a):print('::notice::'+re.sub(r'\s+',' ',' '.join(map(str,a)))[:5200])
           def get(url):
-           time.sleep(1)
-           r=requests.get(url,timeout=22)
-           out(url,r.status_code,len(r.content),r.url,r.content[:40])
+           time.sleep(1.1)
+           r=requests.get(url,timeout=25)
+           r.raise_for_status()
            return r
-          for d in ['20251231','20241231','20231229']:
-           try:
-            r=get('https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf/1478358644060.ajax?fileType=csv&fileName=IOZ_holdings&dataType=fund&asOfDate='+d)
-            out(d,r.content[:1650])
-           except Exception as e: out(e)
-          for code in ['BHP','CBA']:
-           try:
-            r=get('https://www.asx.com.au/asx/v2/statistics/announcements.do?by=asxCode&asxCode='+code+'&timeframe=Y&year=2024')
-            links=[a for a in BeautifulSoup(r.text,'html.parser').select('a[href]') if 'annual report' in a.text.lower()]
-            out(links[:3])
-            r=get('https://www.asx.com.au'+links[0]['href'])
-            if not r.content.startswith(b'%PDF'):out(BeautifulSoup(r.text,'html.parser').get_text(' ',strip=True)[:650],re.findall(r'https?[^" ]+?\.pdf',r.text)[:5])
-           except Exception as e:out(e)
-          for path in ['/about/market-statistics/historical-market-statistics','/markets/market-resources/market-capitalisation-methodology','/about/market-statistics/historical-market-statistics/historical-market-statistics-archive']:
+          for path in ['/about/market-statistics/historical-market-statistics','/markets/market-resources/market-capitalisation-methodology']:
            r=get('https://www.asx.com.au'+path)
-           out([x.strip()[:250] for x in r.text.splitlines() if re.search('xls|csv|2025|capitalisation by|company list',x,re.I)][:20])
+           out([x.strip()[:200] for x in r.text.splitlines() if re.search('xls|csv|2025|capitalisation by|company list',x,re.I)][:12])
+          codes={}
+          for d in ['20251231','20241231','20231229']:
+           r=get('https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf/1478358644060.ajax?fileType=csv&fileName=IOZ_holdings&dataType=fund&asOfDate='+d)
+           names=[(x[0],x[1],x[5]) for x in csv.reader(io.StringIO(r.content.decode('utf-8-sig'))) if len(x)>6 and x[3]=='Equity'][:10]
+           for c,_,_ in names:codes.setdefault(c,d[:4])
+           out(d,names)
+          results=[]
+          for code,y in codes.items():
+           try:
+            r=get('https://www.asx.com.au/asx/v2/statistics/announcements.do?by=asxCode&asxCode='+code+'&timeframe=Y&year='+y)
+            links=[a for a in BeautifulSoup(r.text,'html.parser').select('a[href]') if re.search('annual report|annual financial report|annual review|appendix 4e',a.text,re.I)]
+            line=[code,[' '.join(a.text.split()) for a in links]]
+            links=[a for a in links if re.search('annual.*report',a.text,re.I) and not re.search('20.f|sustainab|agm|US Annual',a.text,re.I)]
+            if links:
+             r=get('https://www.asx.com.au'+links[0]['href'])
+             url=re.findall(r'https://announcements.asx.com.au/asxpdf/[a-z0-9/]+\.pdf',r.text)[0]
+             line.append(url)
+             r=get(url)
+             text=subprocess.run(['pdftotext','-layout','-','-'],input=r.content,capture_output=True).stdout.decode().split('\f')
+             for j,page in enumerate(text):
+              if re.search('meetings attended|meetings of directors|board and committee meetings|director[s’\x27 ]* meetings|attendance at meetings|meeting attendance',page,re.I):
+               nums=[' '.join(x.split()) for x in page.splitlines() if len(re.findall(r'\b\d{1,2}\b',x))>=2 and re.search('[A-Z][a-z]+',x)]
+               if len(nums)>3:line.append([j+1,nums[:3]])
+             line.append(len(text))
+            results.append(str(line)[:970])
+           except Exception as e: results.append(code+' '+str(e))
+           if len(results)==4:out(results);results=[]
+          if results:out(results)
