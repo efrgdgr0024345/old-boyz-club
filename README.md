@@ -2,6 +2,24 @@
 
 **[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md)
 
+## Automatic collection pilot
+
+After installing or updating via `loader.php`, sign in and open **Crawler → Start collection**. No company selection or API key is needed. The pilot ranks ASX equities by the value of holdings in BlackRock’s IOZ fund on the last trading day of 2023, 2024 and 2025. These are ten holdings per year, a proxy for size that can differ from the full market-cap ranking. Confirm your rights to use the sources before collection.
+
+Select a company and year for the original holdings, ASX search, report link, PDF page, provisional names or a specific gap. **Gaps only** filters affected issuers. **Export JSON** includes past failures, including resolved ones. An attendance table can be incomplete or include retiring directors. The crawler’s private database starts empty. The existing Board network and cards use separate data.
+
+[![Company coverage across three years and selected evidence](crawler.png)](STORAGE.md)
+
+Keep the page open while signed in or configure this cron entry under the same hosting account after installation. Replace the path with the installed loader. The worker takes one step each minute while a run is active. **Pause** lets the current transfer finish. **Resume** continues unfinished work. **Retry gaps** explicitly retries failed steps and can download failed PDFs again.
+
+```cron
+* * * * * php /path/to/loader.php --crawl
+```
+
+Both PHP environments need PDO SQLite, DOM and cURL. For extraction, enable proc_open and install Poppler pdftotext in /usr/bin or /usr/local/bin. Allow HTTPS to www.blackrock.com, www.asx.com.au and announcements.asx.com.au. Without Poppler, document links are still collected. The run is bounded to these three years. Review [source limits](API-PLAN.md) before scaling.
+
+## Reviewed documents and board cards
+
 Open **[Documents](documents.png)** at `loader.php?documents=1` to refresh the live boards or process a supported 2024 report. The initial data comes from the bundled `snapshot.json`. Each report action downloads one pinned PDF to private temporary storage, verifies it, checks the extracted records against the release and saves profile excerpts for the archive. Previously processed documents are reused. Macquarie is a manually reviewed sample.
 
 The optional web PDF importer needs outbound HTTPS to raw.githubusercontent.com, PHP cURL and proc_open, and Poppler pdftotext at /usr/bin/pdftotext or /usr/local/bin/pdftotext. Hosts without Poppler can still use the snapshot and HTML importer.

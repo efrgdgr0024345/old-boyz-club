@@ -1,0 +1,32 @@
+name: Live historical pilot
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils
+      - name: Check three IOZ snapshots and public ASX documents in temporary storage
+        run: |
+          php <<'PHP'
+          <?php
+          require 'src/documents.php';
+          require 'src/pilot.php';
+          $home=sys_get_temp_dir().'/obc-'.bin2hex(random_bytes(8));
+          mkdir($home,0700);
+          $pilot=new Pilot($home);
+          $pilot->command('start');
+          for ($i=0;$i<93 && $pilot->state()==='running';$i++) $pilot->command('step');
+          $tables=0;
+          foreach ($pilot->jobs() as $job) {
+              if ($job['place'] && $job['status']==='found') $tables++;
+              printf("%d %s %s %s %s\n",$job['year'],$job['symbol'] ?? 'IOZ',$job['stage'],$job['status'],$job['reason']);
+          }
+          echo "$tables of 30 provisional tables located.\n";
+          if ($pilot->state()!=='finished' || count($pilot->jobs())!==33 || !$tables || glob($home.'/pilot-*')) exit(1);
+          PHP
