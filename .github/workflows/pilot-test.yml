@@ -2,19 +2,41 @@ name: Pilot source compatibility
 on:
   push:
     branches: [feature/board-profile-loader]
+    paths: [src/pilot.php, .github/workflows/pilot-test.yml]
 permissions:
   contents: read
 jobs:
   pilot:
     runs-on: ubuntu-latest
+    timeout-minutes: 18
     steps:
-      - run: pip install requests beautifulsoup4
-      - shell: python
-        run: |
-          import requests,time,re
-          from bs4 import BeautifulSoup
-          for code,y in [('ANZ',2025),('TLS',2025),('CSL',2025),('WDS',2025),('RIO',2024)]:
-           time.sleep(2)
-           html=requests.get('https://www.asx.com.au/asx/v2/statistics/announcements.do?by=asxCode&asxCode='+code+'&timeframe=Y&year='+str(y),timeout=25).text
-           a=[' '.join(a.text.split()) for a in BeautifulSoup(html,'html.parser').select('a[href]') if re.search('annual|report|4e|financial statements|\d{3} pages',a.text,re.I)]
-           print('::notice::'+code+str(a)[:2100])
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y poppler-utils
+      - run: |
+          php <<'PHP'
+          <?php
+          require 'src/documents.php';
+          require 'src/pilot.php';
+          $home=sys_get_temp_dir().'/obc-test';
+          mkdir($home,0700);
+          $cache=[];
+          $pilot=new Pilot($home,function($url,$file) use (&$cache){
+              PilotSource::fetch($url,$file);
+              if (str_contains($url,'announcements.do')) {
+                  preg_match('~asxCode=(\w+)&~',$url,$m);
+                  $cache[$m[1]]=substr(preg_replace('/\s+/',' ',strip_tags(file_get_contents($file))),0,170);
+              }
+          });
+          $pilot->command('start');
+          for ($i=0;$i<100 && $pilot->state()==='running';$i++) $pilot->command('step');
+          foreach ([2025,2024,2023] as $year) {
+              $result=[];
+              foreach ($pilot->jobs() as $j) if ($j['year']===$year) {
+                  $result[]=[$j['symbol'],$j['stage'],$j['reason'],$j['pdf'],$j['page'],$j['people'],$j['title'],$j['listing']];
+              }
+              echo '::notice::'.$year.' '.json_encode($result,JSON_UNESCAPED_SLASHES)."\n";
+          }
+          echo '::notice::'.json_encode($cache)."\n";
+          PHP

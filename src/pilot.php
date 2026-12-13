@@ -28,7 +28,13 @@ final class PilotSource {
         return array_slice($stocks,0,10);
     }
 
+    // December reporters publish the annual report in the following calendar year.
+    static function publication(string $symbol,int $year): int {
+        return $year + (int)in_array($symbol,['RIO','WDS'],true);
+    }
+
     static function search(string $symbol,int $year): string {
+        $year=self::publication($symbol,$year);
         return self::ASX."announcements.do?by=asxCode&asxCode=$symbol&timeframe=Y&year=$year";
     }
 
@@ -36,7 +42,7 @@ final class PilotSource {
         $doc = new DOMDocument();
         $doc->loadHTML($html,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
         $text = preg_replace('/\s+/',' ',$doc->textContent);
-        if (!str_contains($text,"($symbol)") || !str_contains($text,"01/01/$year")) {
+        if (!str_contains($text,"($symbol)") || !str_contains($text,"01/01/".self::publication($symbol,$year))) {
             throw new RuntimeException('ASX results did not confirm ticker and year');
         }
         $found = [];
@@ -44,11 +50,16 @@ final class PilotSource {
             $title = trim(preg_replace('/\s+/u',' ',$a->textContent));
             if (!preg_match('~displayAnnouncement\.do\?display=pdf&idsId=(\d+)$~',$a->getAttribute('href'),$m)
                 || !preg_match('/annual (?:financial |integrated )?report/i',$title)
-                || preg_match('/20.f|US Annual|sustainab|meeting|AGM|changes to|amendment|notice of|tax report|half.year/i',$title)) continue;
+                || preg_match('/20.f|ANZBGL|US Annual|sustainab|meeting|AGM|changes to|amendment|notice of|tax report|half.year/i',$title)) continue;
             if (preg_match('/\b20\d\d\b/',$title,$yr) && (int)$yr[0]!==$year) continue;
+            if (self::publication($symbol,$year)!==$year && !str_contains($title,(string)$year)) continue;
             $found[$m[1]] = $title;
         }
         if (!$found) throw new RuntimeException('No matching annual report in the ASX results');
+        if (count($found)===2 && $symbol==='TLS') {
+            $amended=array_filter($found,fn($title)=>stripos($title,'(Amended)')!==false);
+            if (count($amended)===1) $found=$amended;
+        }
         if (count($found)>1) throw new RuntimeException('Multiple reports matched. Document selection unresolved');
         return ['title'=>reset($found),'listing'=>self::ASX.'displayAnnouncement.do?display=pdf&idsId='.array_key_first($found)];
     }
@@ -89,7 +100,7 @@ final class PilotSource {
 
     static function extract(string $path,int $year): array {
         if (file_get_contents($path,false,null,0,5)!=='%PDF-') throw new RuntimeException('Document is not a PDF');
-        $process=proc_open([pdfReader(),'-layout','-f','1','-l','450',$path,$path.'.txt'],[], $pipes);
+        $process=proc_open([pdfReader(),'-raw','-f','1','-l','450',$path,$path.'.txt'],[], $pipes);
         if (!$process || proc_close($process)!==0 || filesize($path.'.txt')>16000000) throw new RuntimeException('Could not read PDF text');
         $pages=explode("\f",file_get_contents($path.'.txt'));
         $data=self::attendance($pages);
@@ -97,20 +108,40 @@ final class PilotSource {
         return $data;
     }
 
+    // Table rows identify service during the reporting period. They do not prove
+    // a start date, full-year overlap or membership at the end of the year.
     static function attendance(array $pages): ?array {
+        $best=[];
         foreach ($pages as $n=>$page) {
-            if (!preg_match('/meetings? (?:of|attended|held|attendance)|attendance (?:at|of)|directors?.{0,3} meetings|board (?:and committee )?meetings/i',$page)) continue;
+            $page=str_replace(["\xc2\xa0","‑","–","’","\r"],[' ','-','-',"'",""],$page);
+            if (!preg_match('/\bboard\b/i',$page) || !preg_match('/director/i',$page)
+                || !preg_match('/attend|meetings of|meetings held|directors.{0,3} meetings/i',$page)) continue;
+            $lines=explode("\n",$page);
             $names=[];
-            foreach (explode("\n",$page) as $line) {
-                if (preg_match("~^\\s*([A-Z][\\pL.’' -]{2,42}?)\\s*\\d{0,2}\\s{2,}\\d{1,2}\\s+\\d{1,2}\\b~u",$line,$m)) {
-                    $name=trim($m[1]);
-                    if (str_contains($name,' ') && !preg_match('/director|committee|board|meetings|other|total|financial/i',$name)) $names[$name]=true;
+            foreach ($lines as $i=>$line) {
+                $line=trim($line);
+                if (preg_match('~^(?:C )?\d{1,2}(?:/| +)\d{1,2}\b~',$line) && $i>0) $line=trim($lines[$i-1]).' '.$line;
+                if (!preg_match("~^([A-Z][\\pL.' -]{1,55}?)(?: ?\\(?\\d{1,2}\\)?)?(?: C)? +\\d{1,2}(?:/| +)\\d{1,2}(?: |$)~u",$line,$m)) continue;
+                $name=trim($m[1]);
+                $prior=trim($lines[$i-1] ?? '');
+                if (preg_match('/^\d/',$lines[$i] ?? '')) $prior=trim($lines[$i-2] ?? '');
+                if (str_ends_with($prior,'-') && !str_contains($name,' ')) {
+                    $name=$prior.$name;
+                    $prior=trim($lines[$i-2] ?? '');
                 }
+                if (preg_match('/^[A-Z][a-z]+$/',$prior) && preg_match('/^[A-Z][\pL\x27-]+(?: A[OMC])?$/u',$name)) $name=$prior.' '.$name;
+                if (!str_contains($name,' ') || preg_match('/director|committee|board|meetings|other|total|financial|attendance|held|chair|report|benefits|remuneration|executive|company|number|year|group|limited|share|audit|risk|governance|capital|million|cost|fees|salary|review|section|management|entitled|independent|interest|balance|performance|note |\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i',$name)) continue;
+                if (!preg_match('/^[A-Z][\pL.\x27-]*(?: (?:[A-Z][\pL.\x27-]*|van|de|von|der)){1,5}$/uD',$name)) continue;
+                $names[$name]=true;
             }
-            if (count($names)>=5 && count($names)<=20) return ['people'=>json_encode(array_keys($names),JSON_THROW_ON_ERROR),'page'=>$n+1];
+            if (count($names)>=5 && count($names)<=20 && count($names)>count($best)) {
+                $best=array_keys($names);
+                $pageNo=$n+1;
+            }
         }
-        return null;
+        return $best ? ['people'=>json_encode($best,JSON_THROW_ON_ERROR),'page'=>$pageNo] : null;
     }
+
 }
 
 final class Pilot {
@@ -151,9 +182,12 @@ final class Pilot {
         try {
             $run=$this->sql('SELECT * FROM run')->fetch();
             if ($action==='step' && $run['state']!=='running') return;
-            if ($action==='retry') $this->sql("UPDATE jobs SET status='pending' WHERE status='gap'");
-            if ($action!=='step') $this->sql("UPDATE run SET state='running'");
             if ($run['pause_until']>time()) return;
+            if ($action==='retry') $this->sql("UPDATE jobs SET status='pending' WHERE status='gap'");
+            if ($action!=='step') {
+                $this->sql("UPDATE run SET state='running'");
+                return;
+            }
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
             $job=$this->sql("SELECT * FROM jobs WHERE status='pending' ORDER BY place=0 DESC,year DESC,place LIMIT 1")->fetch();
             if ($job) $this->process($job);
