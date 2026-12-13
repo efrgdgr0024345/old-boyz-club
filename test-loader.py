@@ -101,6 +101,15 @@ with tempfile.TemporaryDirectory() as tmp:
             assert result['event'] == ('complete' if valid else 'error'), result
             assert loader.read_bytes() == (updated if valid else old)
             assert 'BlueScope Steel' in request() and 'Mike Henry' in request('?archive=1')
+            network = request('?network=1&person=michelle-hinchliffe')
+            assert '3 calendar years · 2 boards · 21 fellow directors' in network
+            assert 'Michelle Hinchliffe' in network and 'Stefanie Wilkinson' not in network
+            assert '6 board-years' in network and '6.60 weighted service points' in network
+            custom = request('?network=1&person=michelle-hinchliffe&w%5BBHP%5D=4')
+            assert 'Default rank' in custom and '16.50 weighted service points' in custom
+            assert 'Scott Perkins' in request('?network=1&company=WOW')
+            assert '9 calendar years' in request('?network=1&company=BHP&person=' +
+                hashlib.sha256(b'BHP Group\0Ken MacKenzie').hexdigest()[:16])
             page = request('?installer=1')
         assert 'up to date' in request('?installer=1', action='check', csrf=token(page, 'csrf'))
         request(refresh='invalid', status=403)

@@ -149,6 +149,253 @@ if ($hosted) {
         }
     }
 }
+// Historical records use reviewed person IDs. Live names stay local to each issuer
+// until their cross-company identities can be verified.
+function boardGraph(array $snapshot, array $boards): array {
+    $people = $rosters = $companies = $members = $edges = [];
+    $seat = static function ($code, $company, $roster, $id, $name, $role, $appointed, $source, $note = '')
+        use (&$people, &$rosters, &$companies, &$members) {
+        $last = (int)substr($roster, 0, 4);
+        $first = $appointed ? (int)substr($appointed, -4) : $last;
+        if ($first < 1800 || $first > $last || $last > 2200) throw new RuntimeException('Invalid service dates');
+        $people[$id]['name'] = $name;
+        $people[$id]['seats'][] = compact('code','company','roster','role','appointed','source','note','first','last');
+        foreach (range($first, $last) as $year) $people[$id]['years'][$year][$code] = true;
+        $companies[$code] = $company;
+        $rosters[$code][$roster][$id] = $members[$code][$id] = true;
+    };
+    foreach ($snapshot as $row) {
+        if (!isset($row['ticker']) && preg_match('~director|chair~i', $row['role'])) {
+            $seat($row['company_id'], $row['company'], $row['year'].' annual report', $row['person_id'],
+                $row['name'], $row['role'], $row['appointed'], $row['source'], $row['detail']);
+        }
+    }
+    foreach ($boards as $ticker => $board) {
+        foreach ($board['directors'] as $name => $role) {
+            $seat($ticker, $ticker === 'BSL' ? 'BlueScope Steel' : 'Computershare',
+                substr($board['checked'],0,10), hash('sha256', $ticker."\0".$name),
+                $name, $role, '', BOARDS[$ticker]);
+        }
+    }
+    // Co-service requires the same roster. Preserve the company IDs behind each tie.
+    foreach ($rosters as $code => $dates) {
+        foreach ($dates as $roster) {
+            foreach ($roster as $a => $_) foreach ($roster as $b => $_b) {
+                if ($a !== $b) $edges[$a][$b][$code] = true;
+            }
+        }
+    }
+    asort($companies);
+    return compact('people','companies','members','rosters','edges');
+}
+
+function boardWeights(array $input, array $companies): array {
+    $read = static function ($value, $default, $min, $max) {
+        if (!is_numeric($value) || !is_finite((float)$value)) return $default;
+        return round(max($min, min($max, (float)$value)), 2);
+    };
+    $weights = [
+        'flow' => $read($input['flow'] ?? null, 35, 0, 85),
+        'tenure' => $read($input['tenure'] ?? null, 10, 0, 50),
+        'repeat' => $read($input['repeat'] ?? null, 100, 0, 300),
+    ];
+    foreach ($companies as $code => $_) {
+        $weights['w'][$code] = $read($input['w'][$code] ?? null, 1, 0.25, 5);
+    }
+    return $weights;
+}
+
+function rankBoards(array $graph, array $weights): array {
+    $base = $transition = $breakdown = [];
+    foreach ($graph['people'] as $id => $person) {
+        // Count each company once per calendar year, even across role changes.
+        ksort($person['years']);
+        $last = $streak = [];
+        foreach ($person['years'] as $year => $seats) {
+            foreach ($seats as $code => $_) {
+                $streak[$code] = ($last[$code] ?? null) === $year - 1 ? $streak[$code]+1 : 1;
+                $last[$code] = $year;
+                $bonus = min(9, $streak[$code]-1) * $weights['tenure']/100;
+                $breakdown[$id][$year][$code] = $weights['w'][$code] * (1 + $bonus);
+            }
+        }
+        $base[$id] = array_sum(array_map('array_sum', $breakdown[$id]));
+        $links = [];
+        foreach ($graph['edges'][$id] ?? [] as $peer => $shared) {
+            $links[$peer] = 1 + (count($shared)-1)*$weights['repeat']/100;
+        }
+        $total = array_sum($links);
+        foreach ($links as $peer => $strength) $transition[$id][$peer] = $strength/$total;
+    }
+    if (!$base) return [];
+    $total = array_sum($base);
+    $prior = array_map(static fn($v) => $v/$total, $base);
+    $rank = $prior;
+    $flow = $weights['flow']/100;
+    // Personalized PageRank. Redistribute isolated nodes' mass to the service prior.
+    for ($iteration=1; $iteration<=200; $iteration++) {
+        $next = array_fill_keys(array_keys($rank), 0.0);
+        $restart = 1-$flow;
+        foreach ($rank as $id => $mass) {
+            if (empty($transition[$id])) $restart += $flow*$mass;
+            foreach ($transition[$id] ?? [] as $peer => $share) $next[$peer] += $flow*$mass*$share;
+        }
+        $delta = 0;
+        foreach ($prior as $id => $share) {
+            $next[$id] += $restart*$share;
+            $delta += abs($next[$id]-$rank[$id]);
+        }
+        $rank = $next;
+        if ($delta < 1e-11) break;
+    }
+    $scale = 100/max($rank);
+    $scores = [];
+    foreach ($rank as $id => $mass) {
+        $scores[$id] = [
+            'score' => round($scale*$mass, 1), 'service' => $scale*$restart*$prior[$id],
+            'network' => $scale*($mass-$restart*$prior[$id]), 'points' => $base[$id],
+            'years' => $breakdown[$id], 'iterations' => $iteration, 'mass' => $mass,
+        ];
+    }
+    uasort($scores, static fn($a,$b) => $b['score'] <=> $a['score']);
+    $previous = null;
+    $position = 0;
+    foreach ($scores as $id => $score) {
+        $position++;
+        if ($score['score'] !== $previous) $place = $position;
+        $scores[$id]['place'] = $place;
+        $previous = $score['score'];
+    }
+    return $scores;
+}
+
+if (PHP_SAPI === 'cli' && defined('OBC_NETWORK_TEST')) return;
+if (isset($_GET['network'])) {
+    $graph = boardGraph($snapshot, $boards);
+    $companies = $graph['companies'];
+    $people = $graph['people'];
+    $weights = boardWeights($_GET, $companies);
+    $scores = rankBoards($graph, $weights);
+    $defaults = boardWeights([], $companies);
+    $baseline = $weights == $defaults ? $scores : rankBoards($graph, $defaults);
+    uasort($people, static fn($a,$b) => strcasecmp($a['name'],$b['name']));
+    $choice = is_string($_GET['company'] ?? null) && isset($graph['members'][$_GET['company']]) ? $_GET['company'] : '';
+    $list = $choice ? array_intersect_key($people, $graph['members'][$choice]) : $people;
+    // Sort by global rank, retaining alphabetical order for ties.
+    $ids = array_keys($list);
+    usort($ids, static fn($a,$b) => $scores[$a]['place'] <=> $scores[$b]['place']);
+    $id = is_string($_GET['person'] ?? null) && isset($list[$_GET['person']]) ? $_GET['person'] : $ids[0];
+    $person = $list[$id];
+    $boardCount = count(array_unique(array_column($person['seats'],'code')));
+    $score = $scores[$id];
+    ksort($person['years']);
+    usort($person['seats'], static fn($a,$b) => $a['first'] <=> $b['first']);
+    $peers = $graph['edges'][$id] ?? [];
+    $repeated = array_filter($peers, static fn($shared) => count($shared)>1);
+    $scenario = $weights == $defaults ? [] : $weights;
+    $link = static fn($code='', $who='', $reset=false) => '?'.e(http_build_query(
+        ['network'=>1,'company'=>$code,'person'=>$who] + ($reset ? [] : $scenario)));
+?>
+<!doctype html><html lang="en-AU"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title><?=e($person['name'])?> · Board network</title>
+<style<?=isset($styleNonce) ? ' nonce="'.e($styleNonce).'"' : ''?>>
+*{box-sizing:border-box}body{background:#f6f5ef;color:#192f35;font:15px/1.5 system-ui;margin:0 auto;max-width:1280px;padding:24px}
+header,a.line,.facts,.years,.links{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,a.line{justify-content:space-between}a{color:#164d60;text-underline-offset:3px}h1,h2{font:normal 44px Georgia;letter-spacing:-1px;margin:24px 0 12px}h2{font-size:32px;margin:0 0 8px}
+main{display:grid;grid-template-columns:1fr 1.1fr 2fr;gap:14px}
+nav,article{border:1px solid #d7dcd6;border-radius:15px;background:white;padding:16px;min-width:0}
+nav{align-self:start;max-height:72vh;overflow:auto}
+h3{font:600 12px monospace;letter-spacing:1px;text-transform:uppercase;margin:4px 8px 12px;color:#51646a}
+a.line{flex-wrap:nowrap;padding:11px 9px;text-decoration:none;border-radius:9px;font-size:14px}
+a.line:hover,.links a:hover{background:#eef3f4}a[aria-current=true],a[aria-current=true]:hover{background:#164d60;color:white}
+article{padding:24px}.facts{margin:12px 0;color:#52656b}.years{margin:18px 0}.years span,.links a{font-size:13px;border-radius:7px;background:#e2f3ef;padding:6px 10px}
+.links a{background:#f3f2ed;text-decoration:none}section{border-top:1px solid #d7dcd6;padding:16px 0}p{color:#52656b;margin:6px 0 14px;font-size:14px}
+footer{margin-top:16px;color:#52656b;font-size:13px}
+@media(max-width:950px){main{grid-template-columns:1fr 1fr}article{grid-column:1/-1}nav{max-height:290px}}
+@media(max-width:540px){body{padding:12px}main{gap:6px}nav{padding:4px}h3{font-size:10px}a.line{font-size:12px;padding:8px 4px}article{padding:16px}}
+.intro,.score,.controls,.split,.year{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.intro,.score{justify-content:space-between}.intro{margin:26px 0 20px}h1{margin:0}.intro p{margin-bottom:0}
+aside{background:#e4eeea;border-radius:14px;padding:16px 20px;margin-bottom:16px}
+.controls{align-items:end;gap:12px 22px}.controls a{padding-bottom:10px}
+label{display:grid;gap:4px;color:#30525a;font-size:13px;font-weight:600}
+input,button{border:1px solid #93aaa9;border-radius:8px;background:white;padding:10px;font:inherit;color:#172d34;width:100%;min-width:0}
+input{font-size:16px}button{width:auto;background:#164d60;color:white;padding:10px 22px;cursor:pointer}
+button:hover{background:#0f3846}summary{cursor:pointer;color:#164d60;font-weight:600;font-size:14px}
+details{margin-top:12px}.multipliers-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.multipliers-grid label{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.multipliers-grid input{width:74px;flex:none}.adjust{color:#52656b;font-size:14px}
+.score strong{font:normal 40px Georgia;color:#164d60}small{color:#416065;font:600 12px monospace}
+.split,.year{font-variant-numeric:tabular-nums;font-size:14px}.split span{border-radius:6px;padding:6px 12px;background:#e0efeb}
+.split span+span{background:#f1e6ee}.year{border-bottom:1px solid #d9e3dd;padding:8px 0}
+.points{margin-bottom:18px}.warning{background:#ffefd3;padding:10px;border-radius:8px}
+a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr 2fr}
+@media(max-width:950px){main{grid-template-columns:1fr 1fr}.multipliers-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:640px){.multipliers-grid{grid-template-columns:1fr}.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}.controls label{min-width:0}.controls a{padding:0}.controls button{padding:11px 6px}.intro{margin:12px 0}aside{padding:12px}.score strong{font-size:32px}}
+</style>
+<header><strong>Old Boyz Club</strong><a href="?">Board cards ↗</a></header>
+<div class="intro"><div><h1>Board network</h1>
+<p><?=count($companies)?> companies · <?=count($people)?> people · 2024 reports and dated snapshots · Partial coverage</p></div>
+<span class="adjust">Highest score = 100 · Scores rescale on each run</span></div>
+<aside id="weights">
+<form method="get">
+<input type="hidden" name="network" value="1"><input type="hidden" name="company" value="<?=e($choice)?>"><input type="hidden" name="person" value="<?=e($id)?>">
+<div class="controls">
+<label>Network share (%)<input name="flow" type="number" required step="any" min="0" max="85" value="<?=$weights['flow']?>"></label>
+<label>Tenure bonus (%)<input name="tenure" type="number" required step="any" min="0" max="50" value="<?=$weights['tenure']?>"></label>
+<label>Repeat ties (%)<input name="repeat" type="number" required step="any" min="0" max="300" value="<?=$weights['repeat']?>"></label>
+<button>Recalculate</button><a href="<?=$link($choice,$id,true)?>">Reset</a>
+</div>
+<details class="multipliers" <?=$scenario ? 'open' : ''?>>
+<summary>Company weights · <?=$weights['w'] != $defaults['w'] ? 'Custom scenario' : 'All equal at 1×'?></summary>
+<p>Set 0.25× to 5× per company. These are your assumptions about relative importance. We have no comparable historical market values for this sample.</p>
+<div class="multipliers-grid">
+<?php foreach ($companies as $code => $company): ?>
+<label><?=e($company)?> <input type="number" required step="any" name="w[<?=e($code)?>]" min="0.25" max="5" value="<?=$weights['w'][$code]?>"></label>
+<?php endforeach ?></div></details>
+</form>
+<details><summary>How the score works</summary>
+<p>Each calendar year on a board earns its company weight. The tenure bonus adds a percentage of that weight for each consecutive prior year on the same board, capped at nine increases. A break resets it. With a 10% bonus, three years at 1× earn 1 + 1.1 + 1.2 points.</p>
+<p>Network share controls how much score flows between fellow directors at each step. A pair gets one link for their first shared company and the repeat percentage for each additional company. Set network share to zero for service alone. Scores settle after <?=$score['iterations']?> iterations in this scenario.</p>
+<p>The top score is 100. Company filters keep the global ranking. Bookmark the URL after recalculating to retain your weights. Scores reflect the records available and cannot establish personal power or favouritism.</p>
+</details>
+</aside>
+<main>
+<nav aria-label="Companies"><h3>Companies</h3>
+<a class="line" href="<?=$link()?>" aria-current="<?=$choice===''?'true':'false'?>">All companies <b><?=count($people)?></b></a>
+<?php foreach ($companies as $code => $company): ?>
+<a class="line" href="<?=$link($code)?>" aria-current="<?=$choice===$code?'true':'false'?>"><?=e($company)?> <b><?=count($graph['members'][$code])?></b></a>
+<?php endforeach ?></nav>
+<nav aria-label="People"><h3>People · score</h3>
+<?php foreach ($ids as $key): ?>
+<a class="line" href="<?=$link($choice,$key)?>#profile" aria-current="<?=$id===$key?'true':'false'?>"><span><?=e($people[$key]['name'])?></span> <b><?=number_format($scores[$key]['score'],1)?></b></a>
+<?php endforeach ?></nav>
+<article id="profile">
+<div class="score"><div><small>RANK <?=$score['place']?> OF <?=count($people)?></small><h2><?=e($person['name'])?></h2></div><strong><?=number_format($score['score'],1)?></strong></div>
+<div class="split"><span>Service <b><?=number_format($score['service'],1)?></b></span><span>Network <b><?=number_format($score['network'],1)?></b></span></div>
+<?php if ($scenario): ?><p>Default rank <?=$baseline[$id]['place']?> · Default score <?=number_format($baseline[$id]['score'],1)?> · Rank and score can move in different directions as the leader changes.</p><?php endif ?>
+<div class="facts"><?=count($person['years'])?> calendar <?=count($person['years'])===1?'year':'years'?> · <?=$boardCount?> board<?=$boardCount===1?'':'s'?> · <?=count($peers)?> fellow directors</div>
+<p><?=array_sum(array_map('count', $person['years']))?> board-years · <?=count($repeated)?> repeated connections across companies</p>
+<?php if (empty($person['seats'][0]['appointed'])): ?><p class="warning">Snapshot only. The appointment date is unknown, so only the observation year counts.</p><?php endif ?>
+<details class="points"><summary><?=number_format($score['points'],2)?> weighted service points · View by year</summary>
+<?php foreach ($score['years'] as $year => $seats): ?>
+<div class="year"><b><?=$year?></b> <?php foreach ($seats as $code => $points): ?><span><?=e($companies[$code])?> +<?=number_format($points,2)?></span><?php endforeach ?></div>
+<?php endforeach ?>
+<p>Service points set the initial share before network calculations and scaling.</p></details>
+<?php foreach ($person['seats'] as $seat): ?>
+<section><strong><?=e($seat['company'])?></strong> · <?=e($seat['role'])?>
+<p><?=$seat['appointed'] ? 'Appointed '.e($seat['appointed']).' · Listed in ' : 'Start unknown · Observed on '?><a href="<?=e($seat['source'])?>"><?=e($seat['roster'])?> ↗</a>
+<?php if ($seat['note']): ?><br><?=e($seat['note'])?><?php endif ?></p>
+<div class="links">
+<?php foreach ($graph['rosters'][$seat['code']][$seat['roster']] as $peer => $_): if ($peer === $id) continue; ?>
+<a href="<?=$link($seat['code'],$peer)?>#profile"><?=e($people[$peer]['name'])?><?=isset($repeated[$peer])?' · '.count($repeated[$peer]).' boards':''?></a>
+<?php endforeach ?></div></section>
+<?php endforeach ?>
+</article></main>
+<footer>Partial calendar years count once per board from the reported appointment through the roster year. Company secretaries without a board seat are excluded. Names link only when a roster shows co-service. Cross-company identities require verification. Coverage is incomplete.</footer>
+</html>
+<?php
+    return;
+}
 if (!isset($_GET['archive'])):
 ?>
 <!doctype html>
@@ -184,7 +431,7 @@ details p{margin:18px 0}code{overflow-wrap:anywhere;font-size:12px}
 main>p{margin-bottom:30px}aside{font-size:14px;margin:22px 0 50px;color:#53636a}
 @media(max-width:825px){.grid{grid-template-columns:1fr}.intro{margin:24px 0}header,main{padding-inline:14px}.row{min-height:48px}.top{padding:20px}h2{font-size:31px}.list{padding-inline:18px}}
 </style>
-<header><b>Old Boyz Club</b><nav><a href="?archive=1">2024 archive</a>
+<header><b>Old Boyz Club</b><nav><a href="?network=1">Board network</a><a href="?archive=1">2024 archive</a>
 <?php if ($hosted): ?><a href="?installer=1">Updates</a><a href="?pin=manage">Lock</a><?php endif ?>
 </nav></header>
 <main>
@@ -233,7 +480,7 @@ unset($boards);
 
 $path = __DIR__.'/profiles.json';
 $profiles = json_decode(file_get_contents(is_file($path) ? $path : __DIR__.'/../snapshot.json'), true, 512, JSON_THROW_ON_ERROR);
-$profiles = array_filter($profiles, fn($p) => !isset($p['ticker']));
+$profiles = array_filter($profiles, fn($p) => !isset($p['ticker']) && empty($p['network_only']));
 $companies = array_unique(array_column($profiles, 'company'));
 $q = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
 $company = $_GET['company'] ?? '';

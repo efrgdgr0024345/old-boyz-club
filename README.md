@@ -2,6 +2,10 @@
 
 **[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md)
 
+Open **Board network** to explore six companies. Choose a person to see annual service, board colleagues, source documents and a relative score. Adjust company weights, tenure, network share and repeat ties, then **Recalculate**. See [how scoring works and what the data covers](RANKING.md).
+
+[![Board network with adjustable weights](board-network.png)](RANKING.md)
+
 The first two cards cover **BlueScope Steel** (steelmaking) and **Computershare** (share registry services). Flip a card to check the company record, original document, retrieval time and hash.
 
 ![Board cards for two Australian companies](board-cards.png)
