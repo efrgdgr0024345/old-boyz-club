@@ -2,6 +2,8 @@
 
 **[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md)
 
+Open **[Stats & sources](stats.png)** at `loader.php?stats=1` for coverage, storage, last refresh activity, original document links and provider versus application limits. [Storage options and proposed database design](STORAGE.md).
+
 Open **Board network** to explore seven companies. Choose a person to see annual service, board colleagues, source documents and a relative score. Adjust company weights, tenure, CEO transition bonus, network share and repeat ties, then **Recalculate**. See [how scoring works and what the data covers](RANKING.md).
 
 A verified director-to-CEO transition contributes to the PageRank calculation. Expand **Network contributions** to trace incoming and outgoing points. **Reported age** shows sourced age observations where available. Select Shemara Wikramanayake to see the 2018 Macquarie Group example. The Group roster is partial and overlaps with Macquarie Bank.
@@ -53,7 +55,7 @@ php test.php
 sh test-sec.sh
 ```
 
-The first run downloads about 40 MB from a [pinned third-party mirror](https://github.com/NatDy96/RAG/tree/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports). SHA-256 checks detect changes to the sampled files. The copies have not been authenticated against issuer originals. Subsequent runs reuse verified PDFs. The loader extracts selected board pages into data/ and writes profiles with short experience excerpts to public/profiles.json. Keep report text local pending a rights review.
+The first run downloads about 40 MB from a [pinned third-party mirror](https://github.com/NatDy96/RAG/tree/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports). SHA-256 checks detect changes to the sampled files. The copies have not been authenticated against issuer originals. The importer uses one temporary PDF at a time and reuses extracted records keyed by file and parser hashes. Existing verified PDFs are preserved. Use `php loader.php --keep-pdfs` to retain local copies deliberately. The loader extracts selected board pages into data/ and writes profiles with short experience excerpts to public/profiles.json. Keep report text local pending a rights review.
 
 Extraction depends on each PDF's layout and Poppler reading order. To extend coverage, add a verified source, page range, hash and parser in reports.php, then review names and dates against the pages before updating the snapshot. The regression test compares all profiles with the snapshot. The shell test simulates SEC responses offline.
 

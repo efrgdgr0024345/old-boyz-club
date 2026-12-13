@@ -105,17 +105,34 @@ function importSec(array $people): void {
     echo count($docs)." SEC documents processed\n";
 }
 
-function loadReports(bool $sec): void {
+function loadReports(bool $sec, bool $keep = false): void {
     chdir(__DIR__);
     if (!is_dir('data') && !mkdir('data', 0700)) throw new RuntimeException('Cannot create cache');
     $lock = fopen('data/loader.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) throw new RuntimeException('Loader is busy');
     $people = [];
     foreach (REPORTS as $code => $report) {
-        download(MIRROR.$code.'_2024.pdf', "data/$code.pdf", 'OldBoyzClub/1.0', $report[4]);
+        $url = MIRROR.$code.'_2024.pdf';
+        $path = "data/$code.pdf";
         $key = $report[4].':'.hash_file('sha256',__DIR__.'/reports.php');
+        if ($keep || is_file($path)) {
+            if (is_file($path) && hash_file('sha256',$path) !== $report[4]) {
+                throw new RuntimeException("Unexpected $path preserved. Inspect it before importing.");
+            }
+            download($url,$path,'OldBoyzClub/1.0',$report[4]);
+        }
         $rows = cachedExtraction("data/$code.profiles.json",$key,
-            fn()=>profiles($code, "data/$code.pdf", "data/$code-board.txt"));
+            static function () use ($path,$code,$report,$url) {
+                if (is_file($path)) return profiles($code,$path,"data/$code-board.txt");
+                $temp = tempnam(realpath('data'),'report-');
+                if (!$temp) throw new RuntimeException('Temporary storage unavailable');
+                try {
+                    download($url,$temp,'OldBoyzClub/1.0',$report[4]);
+                    return profiles($code,$temp,"data/$code-board.txt");
+                } finally {
+                    if (is_file($temp)) unlink($temp);
+                }
+            });
         echo $report[0].' · '.count($rows)." profiles\n";
         array_push($people,...$rows);
     }
@@ -127,8 +144,9 @@ function loadReports(bool $sec): void {
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__ || defined('OBC_IMPORT')) {
     if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
     try {
-        if ($argc > 2 || ($argc === 2 && $argv[1] !== '--sec')) throw new RuntimeException('Usage: php loader.php [--sec]');
-        loadReports($argc === 2);
+        $flags = array_slice($argv,1);
+        if (array_diff($flags,['--sec','--keep-pdfs'])) throw new RuntimeException('Usage: php loader.php [--sec] [--keep-pdfs]');
+        loadReports(in_array('--sec',$flags,true),in_array('--keep-pdfs',$flags,true));
     } catch (Throwable $e) {
         fwrite(STDERR, $e->getMessage()."\n");
         exit(1);

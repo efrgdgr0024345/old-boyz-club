@@ -1,0 +1,23 @@
+# Document storage
+
+## Today
+
+The hosted PHP release uses a reviewed JSON snapshot and private JSON cache. The ASX endpoint returns company names and symbols. The issuer websites supply the board lists. PHP reads the HTML in memory and validates the names, roles, director count, chair and CEO before publishing both boards. The most recent successful refresh replaces earlier cards. Preserve historical observations separately before expanding the pilot.
+
+The offline PDF importer downloads three reports from a pinned mirror, verifies SHA-256, calls Poppler on selected pages and applies report-specific rules. It keeps selected text and compact profiles locally. New PDFs are temporary unless you select `--keep-pdfs`. Existing PDFs stay in place. A valid extraction cache avoids another download and parse. Changes to the pinned hash or parser trigger new work. A process killed before cleanup can leave a temporary file. The Macquarie sample was reviewed separately. Optional SEC imports still cache filing HTML and text locally. No external AI service processes these sources.
+
+The four cited 2024 PDF copies measured 46,176,231 bytes in total. The current 27,903-byte snapshot also includes the two web boards and omits full text. These sizes describe different content. At this small sample’s mean size, 500 companies × 20 years × one report would be about 115 GB before backups. Actual report sizes and the number of filings will vary.
+
+## Recommended design for historical ingestion
+
+Prefer licensed structured appointment and departure feeds. Next use official HTML disclosures and filings. Use PDFs for missing detail or evidence. Check reuse terms first. Scanned reports may need OCR and manual verification.
+
+[SQLite design](storage.sql) is a proposed schema. The loader does not migrate the live installation. Use UTC seconds for fetch timestamps and dates at their published precision for observations (YYYY, YYYY-MM or YYYY-MM-DD).
+
+1. Look up the source URL and freshness window. Record HTTP outcomes and sizes. On 304 reference the previous content hash. Retain failures without replacing valid evidence.
+2. Store one document per SHA-256. Map multiple source URLs and retrievals to the same content. Reuse completed extractions by hash and parser version. Record fresh checks separately from extraction dates.
+3. Store short evidence, page or section, company ID, reported identity, role, age provenance and appointment or departure dates if stated. Keep unresolved names separate. Allow a single report to support multiple companies.
+4. Review identity matches, dates and conflicting evidence before converting observations into service intervals. Repeated reports of a standing appointment count once. Missing names alone do not establish departure. Rebuild ranking inputs from reviewed intervals.
+5. By default retain links, hashes and minimal evidence. A link may change and a hash cannot reproduce lost content. Where licensing permits and long-term verification matters, save one immutable copy per hash in private object storage with a retention policy. Keep only the object key in SQL. Apply deletion rules only after a validated extraction and any required archive write.
+
+See [API policy](API-PLAN.md) for provider limits and planned coordination across workers.

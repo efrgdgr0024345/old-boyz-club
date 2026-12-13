@@ -101,6 +101,11 @@ with tempfile.TemporaryDirectory() as tmp:
             assert result['event'] == ('complete' if valid else 'error'), result
             assert loader.read_bytes() == (updated if valid else old)
             assert 'BlueScope Steel' in request() and 'Mike Henry' in request('?archive=1')
+            stats = request('?stats=1')
+            assert 'Stats &amp; sources' in stats and 'No refresh counters' in stats
+            assert stats.count('Board page ↗') == 2 and stats.count('PDF pages') == 4
+            assert 'bhp_2024.pdf#page=102' in stats and 'ASX via Markit' in stats
+            assert '10 requests per second' in stats and '48 requests per hour' in stats
             method = request('?method=1&person=michelle-hinchliffe&flow=85&w%5BBHP%5D=3')
             assert 'Michelle Hinchliffe' in method and 'd = 85%' in method and 'BHP 3×' in method
             assert method.count('class="lane"') == 6
@@ -134,6 +139,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert sorted(set(event['step'] for event in events[:-1])) == [1,2,3,4,5]
             page = request()
             assert 'Both boards refreshed' in page
+            assert '4 requests</b>' in request('?stats=1')
             saved = list(root.glob('.obc-*/boards.json'))
             assert len(saved) == 1
             boards = json.loads(saved[0].read_text())
@@ -145,6 +151,8 @@ with tempfile.TemporaryDirectory() as tmp:
             (saved[0].parent / 'refresh.lock').write_text('0')
             repeated = request(refresh=token(page,'refresh'))
             assert repeated.count('Reused saved result') == 4
+            stats = request('?stats=1')
+            assert '0 requests</b>' in stats and '4 fresh cache hits' in stats
             assert json.loads(saved[0].read_text()) == boards
         request(pin_action='logout', pin_csrf=token(request('?pin=manage')))
         assert 'Enter your PIN' in request()

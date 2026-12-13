@@ -84,7 +84,7 @@ function directors(string $ticker, string $html): array {
     return $rows;
 }
 
-function cachedSource(string $dir, string $url, int $ttl, callable $parse, callable $fetch, callable $report): array {
+function cachedSource(string $dir, string $url, int $ttl, callable $parse, callable $fetch, callable $report, ?array &$metrics = null): array {
     // Increment the version when the extraction rules change.
     $path = $dir.'/source-'.hash('sha256', 'v1:'.$url).'.json';
     $saved = null;
@@ -96,22 +96,28 @@ function cachedSource(string $dir, string $url, int $ttl, callable $parse, calla
         }
     }
     if ($saved && time() >= $saved['checked'] && time()-$saved['checked'] < $ttl) {
+        if ($metrics !== null) ++$metrics['fresh'];
         $report('Reused saved result from '.gmdate('j M H:i', $saved['checked']).' UTC');
         return $saved;
     }
     $headers = $saved['validators'] ?? [];
     $report($headers ? 'Checking for changes' : 'Downloading');
+    if ($metrics !== null) ++$metrics['requests'];
     $response = $fetch($url, $headers);
+    if ($metrics !== null) $metrics['bytes'] += strlen($response['body']);
     if ($response['status'] === 304 && $headers) {
+        if ($metrics !== null) ++$metrics['unchanged'];
         $data = $saved;
         $status = 'Unchanged · no download or extraction';
     } elseif ($response['status'] === 200) {
         $hash = hash('sha256', $response['body']);
         if ($saved && $saved['hash'] === $hash) {
+            if ($metrics !== null) ++$metrics['unchanged'];
             $value = $saved['value'];
             $status = 'Same SHA-256 · reused extraction';
         } else {
             $report('Extracting and validating');
+            if ($metrics !== null) ++$metrics['parsed'];
             $value = $parse($response['body']);
             $status = is_array($value) ? count($value).' directors verified' : $value;
         }
@@ -130,7 +136,7 @@ function cachedSource(string $dir, string $url, int $ttl, callable $parse, calla
     return $data;
 }
 
-function collectBoards(string $dir, callable $progress): array {
+function collectBoards(string $dir, callable $progress, ?array &$metrics = null): array {
     $boards = [];
     $step = 0;
     foreach (BOARDS as $symbol => $url) {
@@ -141,10 +147,10 @@ function collectBoards(string $dir, callable $progress): array {
                 throw new RuntimeException('Issuer lookup failed');
             }
             return $issuer['displayName'];
-        }, 'documentBody', fn($message)=>$progress($step,"$symbol · ASX lookup",$message));
+        }, 'documentBody', fn($message)=>$progress($step,"$symbol · ASX lookup",$message),$metrics);
         ++$step;
         $board = cachedSource($dir,$url,3600,fn($html)=>directors($symbol,$html),
-            'documentBody', fn($message)=>$progress($step,"$symbol · Board document",$message));
+            'documentBody', fn($message)=>$progress($step,"$symbol · Board document",$message),$metrics);
         $boards[$symbol] = [
             'company'=>$issuer['value'], 'directors'=>$board['value'],
             'checked'=>gmdate('c',$board['checked']), 'sha256'=>$board['hash'],
@@ -230,7 +236,8 @@ if ($hosted) {
                 fflush($lock);
                 $started = true;
                 $steps = [];
-                $fresh = collectBoards($home,$progress);
+                $metrics = ['at'=>time(),'requests'=>0,'bytes'=>0,'fresh'=>0,'unchanged'=>0,'parsed'=>0];
+                $fresh = collectBoards($home,$progress,$metrics);
                 $progress(5,'Both boards','Validating and saving');
                 if (!validBoards($fresh)) throw new RuntimeException('Incomplete boards');
                 ObcInstaller::jsonFile($cache, $fresh);
@@ -246,7 +253,7 @@ if ($hosted) {
             if ($steps) $steps[array_key_last($steps)] = $currentTask.' · Failed';
         } finally {
             if ($started) {
-                try { ObcInstaller::jsonFile($history,compact('notice','steps')); }
+                try { ObcInstaller::jsonFile($history,compact('notice','steps','metrics')); }
                 catch (Throwable) { $notice .= ' Could not save the activity log.'; $ok = false; }
             }
             if ($lock) fclose($lock);
@@ -431,6 +438,113 @@ function rankBoards(array $graph, array $weights): array {
 }
 
 if (PHP_SAPI === 'cli' && defined('OBC_NETWORK_TEST')) return;
+if (isset($_GET['stats'])) {
+    $graph = boardGraph($snapshot,$boards);
+    $reports = [];
+    foreach ($snapshot as $row) {
+        if (isset($row['ticker'])) continue;
+        $url = explode('#',$row['source'])[0];
+        $reports[$url]['issuers'][$row['company_id']] = $row['company'];
+        $reports[$url]['pages'][$row['page']] = true;
+        $reports[$url]['year'] = $row['year'];
+    }
+    $bytes = static fn(int $n)=>$n>=1000000 ? number_format($n/1000000,2).' MB' :
+        ($n>=1000 ? number_format($n/1000,1).' KB' : $n.' B');
+    $snapshotBytes = filesize(__DIR__.'/../snapshot.json');
+    $cacheBytes = 0;
+    if ($hosted) {
+        foreach (array_merge([$cache,$history],glob($home.'/source-*.json') ?: []) as $path) {
+            if (is_file($path) && !is_link($path)) $cacheBytes += filesize($path);
+        }
+    }
+    $m = $last['metrics'] ?? null;
+    $pairs = intdiv(array_sum(array_map('count',$graph['edges'])),2);
+    $styleNonce ??= base64_encode(random_bytes(18));
+?>
+<!doctype html>
+<html lang="en-AU"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stats &amp; sources · Old Boyz Club</title>
+<style nonce="<?=e($styleNonce)?>">
+*{box-sizing:border-box}body{margin:auto;max-width:1140px;padding:0 4%;background:#f6f5ef;color:#192f35;font:16px/1.5 system-ui}
+header,nav,.split,.metrics,.row{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+header,.row{justify-content:space-between;padding:18px 0;border-bottom:1px solid #d9dfda}
+header b{font:700 21px Georgia}nav,.row{font-size:14px}
+a{color:#075e62;text-underline-offset:4px}nav a{text-decoration:none}a:hover{text-decoration:underline}
+h1,h2{font:normal 32px/1.1 Georgia;letter-spacing:-.03em;margin:0 0 14px}h1{font-size:clamp(38px,5vw,60px);margin:34px 0 22px}
+.metrics{background:#123e42;color:white;padding:24px;border-radius:16px;gap:24px}
+.metrics div{flex:1 1 120px;font-size:14px}.metrics strong{display:block;font:36px Georgia;color:#d2f3b9}
+.split{align-items:stretch;margin-top:18px}.split section{flex:1 1 350px;margin:0}
+section{margin:18px 0;padding:24px;border-radius:16px;background:white;border:1px solid #d9dfda}
+p{margin:10px 0;color:#445f61}small{display:block;color:#536568;font-size:14px}
+summary{cursor:pointer;color:#075e62}.row:last-child{border:0;padding-bottom:0}
+.row div{flex:1 1 260px}.row b{font-size:16px}.row a{display:inline-block;padding:5px}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:14px 10px;border-bottom:1px solid #dae1dd;vertical-align:top;text-align:left}
+thead{background:#edf4ed}td{width:39%}li{margin:8px 0}
+@media(max-width:660px){section{padding:16px}.metrics{gap:16px;padding:18px}.metrics div{flex-basis:40%}
+.metrics strong{font-size:28px}.row{gap:4px}nav{gap:12px}thead{position:absolute;clip-path:inset(100%)}tbody,tr,td,th{display:block;width:auto}
+th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider"}td+td:before{content:"Our settings"}}
+</style>
+<header><b>Old Boyz Club</b><nav><a href="?">Board cards</a><a href="?network=1">Board network</a><a href="#documents">Documents ↓</a><a href="#limits">API limits ↓</a></nav></header>
+<main><h1>Stats &amp; sources</h1>
+<div class="metrics">
+<?php foreach (['Companies'=>count($graph['companies']),'Director profiles'=>count($graph['people']),'Colleague pairs'=>$pairs,'Board sources'=>count($reports)+count($boards)] as $label=>$value): ?>
+<div><strong><?=number_format($value)?></strong><?=$label?></div>
+<?php endforeach ?>
+</div>
+<p>Each pair counts once across all shared rosters. Live profiles stay separate by issuer until identities are reviewed. Historical coverage is partial.</p>
+<div class="split">
+<section><h2>Data storage</h2>
+<b><?=$bytes($snapshotBytes+$cacheBytes)?> · active board data</b>
+<p><?=$bytes($snapshotBytes)?> release snapshot<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache and refresh log<?php endif ?>.</p>
+<small>Excludes code, old releases, installer files and local imports. The hosted app stores no report PDFs.</small>
+<details><summary>How documents become records</summary>
+<p>ASX supplies the company name and ticker. PHP reads the company’s HTML in memory, extracts names and roles and checks the roster before saving both boards together.</p>
+<p>The offline importer verifies a report’s SHA-256, reads selected pages with Poppler and extracts roles, appointments and short excerpts. Reviewed records enter the JSON snapshot with a source and page. Macquarie is a separately reviewed sample.</p>
+<p>New PDF downloads are temporary by default. Links can disappear, and a hash alone cannot recover a lost original.</p></details>
+</section>
+<section><h2>Last board refresh</h2>
+<?php if ($m): ?>
+<small>Started <?=gmdate('j M Y H:i',$m['at'])?> UTC</small>
+<p><b><?=$m['requests']?> requests</b> · <?=$bytes($m['bytes'])?> decoded responses</p>
+<p><?=$m['fresh']?> fresh cache hits · <?=$m['unchanged']?> unchanged · <?=$m['parsed']?> extraction attempts</p>
+<?php else: ?><p>No refresh counters recorded yet.</p><?php endif ?>
+<?php if (!empty($last['notice'])): ?><b><?=e($last['notice'])?></b>
+<details><summary>Task details</summary><ol><?php foreach ($last['steps'] as $label): ?><li><?=e($label)?></li><?php endforeach ?></ol></details>
+<?php else: ?><small>Use Refresh boards on the signed-in Board cards page to record activity.</small><?php endif ?>
+<p><a href="?">Board cards →</a></p>
+</section></div>
+<section id="documents"><h2>Source documents</h2>
+<p><?=count($boards)?> company pages and <?=count($reports)?> distinct annual reports. A report cited by several companies appears once. The PDF links point to third-party copies that have not been authenticated against issuer originals.</p>
+<?php foreach ($boards as $symbol=>$board): ?>
+<div class="row"><div><b><?=e($board['company'])?></b>
+<small><?=count($board['directors'])?> directors · checked <?=gmdate('j M Y H:i',strtotime($board['checked']))?> UTC</small></div>
+<span><a href="<?=e(issuerApi($symbol))?>" target="_blank" rel="noreferrer">ASX record ↗</a>
+<a href="<?=e(BOARDS[$symbol])?>" target="_blank" rel="noreferrer">Board page ↗</a></span></div>
+<?php endforeach ?>
+<?php foreach ($reports as $url=>$report): ksort($report['pages']); ?>
+<div class="row"><div><b><?=e(implode(' / ',$report['issuers']))?></b>
+<small><?=$report['year']?> annual report · <?=e(implode(', ',array_keys($report['issuers'])))?></small></div>
+<span>PDF pages <?php foreach (array_keys($report['pages']) as $page): ?>
+<a href="<?=e($url)?>#page=<?=(int)$page?>" target="_blank" rel="noreferrer"><?=(int)$page?> ↗</a>
+<?php endforeach ?></span></div>
+<?php endforeach ?>
+</section>
+<section id="limits"><h2>API limits</h2>
+<p>Opening Stats uses no external API calls. These are policy limits. Remaining provider quotas are unknown.</p>
+<table><thead><tr><th>Source</th><th>Provider</th><th>Our settings</th></tr></thead><tbody>
+<tr><th>ASX via Markit Digital</th><td>No confirmed public quota or bulk permission.</td><td>Two symbols. One lookup per symbol, cached for 24 hours.</td></tr>
+<tr><th>Issuer websites</th><td>No confirmed public quota.</td><td>One HTML page per company, cached for 1 hour. Conditional requests when supported.</td></tr>
+<tr><th>PDF mirror</th><td>No confirmed raw file quota.</td><td>Offline only. Three pinned reports, 80 MB per download, 1 second before each transfer.</td></tr>
+<tr><th><a href="https://www.sec.gov/about/developer-resources" rel="noreferrer">SEC EDGAR ↗</a></th><td>10 requests per second per user across machines.</td><td>Optional offline import. One submissions lookup and up to three BHP filings. Wait 1 second before each transfer.</td></tr>
+<tr><th><a href="https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api" rel="noreferrer">GitHub REST ↗</a></th><td>Typically 60 requests per hour per IP without authentication or 5,000 per hour per authenticated user. Secondary limits apply.</td><td>Installer only. Three calls per release check and usually two more to install. 10 MiB per response.</td></tr>
+</tbody></table>
+<p><b>Shared web refresh limits</b></p>
+<p>One refresh per installation every 5 minutes. Up to 4 requests per run, spaced at least 1 second apart. Each has a 10 second timeout and a 5 MB decoded size cap. A failure, including HTTP 429, stops the run without automatic retries.</p>
+<small>Up to 12 starts and 48 requests per hour before caching. Other installations, command-line imports and CI have separate counters.</small>
+</section></main></html>
+<?php
+    return;
+}
 if (isset($_GET['network']) || isset($_GET['method'])) {
     $graph = boardGraph($snapshot, $boards);
     $companies = $graph['companies'];
@@ -533,7 +647,7 @@ dd{margin:2px 0 0;font-size:14px;color:#455e62}
 @media(max-width:850px){.fig,.formulas{grid-template-columns:minmax(0,1fr)}.map{padding:20px}.mesh{max-width:550px;width:100%;align-self:center}}
 @media(max-width:540px){main,header{padding-inline:14px}section{margin:24px 0}.map,.inputs,.formula,.reader .bar{padding:16px}.mesh{gap:5px}.mesh a{font-size:12px}.eq{font-size:18px}.tabs a{font-size:13px;padding:9px}.hub{width:112px;height:112px}}
 </style>
-<header><b>Old Boyz Club</b><nav><a href="?">Board cards</a><a href="<?=$link($choice,$id)?>">Board network</a><a href="#paper">Read the paper ↓</a></nav></header>
+<header><b>Old Boyz Club</b><nav><a href="?">Board cards</a><a href="<?=$link($choice,$id)?>">Board network</a><a href="?stats=1">Stats</a><a href="#paper">Read the paper ↓</a></nav></header>
 <main>
 <section>
 <h1>How PageRank works</h1>
@@ -683,7 +797,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 @media(max-width:950px){main{grid-template-columns:1fr 1fr}.multipliers-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:640px){.multipliers-grid{grid-template-columns:1fr}.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}.controls label{min-width:0}.controls a{padding:0}.controls button{padding:11px 6px}.intro{margin:12px 0}aside{padding:12px}.score strong{font-size:32px}}
 </style>
-<header><strong>Old Boyz Club</strong><a href="?method=1&amp;<?=e(http_build_query(['company'=>$choice,'person'=>$id]+$scenario))?>">How PageRank works</a><a href="?">Board cards ↗</a></header>
+<header><strong>Old Boyz Club</strong><a href="?method=1&amp;<?=e(http_build_query(['company'=>$choice,'person'=>$id]+$scenario))?>">How PageRank works</a><a href="?stats=1">Stats</a><a href="?">Board cards ↗</a></header>
 <div class="intro"><div><h1>Board network</h1>
 <p><?=count($companies)?> companies · <?=count($people)?> people · 2024 reports and dated snapshots · Partial coverage</p></div>
 <span class="adjust">Highest score = 100 · Scores rescale on each run</span></div>
@@ -808,7 +922,7 @@ details p{margin:18px 0}code{overflow-wrap:anywhere;font-size:12px}
 main>p{margin-bottom:30px}aside{font-size:14px;margin:22px 0 50px;color:#53636a}
 @media(max-width:825px){.grid{grid-template-columns:1fr}.intro{margin:24px 0}header,main{padding-inline:14px}.row{min-height:48px}.top{padding:20px}h2{font-size:31px}.list{padding-inline:18px}}
 </style>
-<header><b>Old Boyz Club</b><nav><a href="?network=1">Board network</a><a href="?method=1">How PageRank works</a><a href="?archive=1">2024 archive</a>
+<header><b>Old Boyz Club</b><nav><a href="?network=1">Board network</a><a href="?method=1">How PageRank works</a><a href="?archive=1">2024 archive</a><a href="?stats=1">Stats</a>
 <?php if ($hosted): ?><a href="?installer=1">Updates</a><a href="?pin=manage">Lock</a><?php endif ?>
 </nav></header>
 <main>
@@ -941,7 +1055,7 @@ article{padding:24px;background:white;border-top:3px solid #28725d;display:flex;
 article small,a{color:#206450}article p{margin:0 0 16px}details{margin:0 0 18px;font-size:15px}summary{cursor:pointer}
 footer{margin-top:auto;border-top:1px solid #ddd;padding-top:14px;font-size:14px}a{overflow-wrap:anywhere}
 </style>
-<header><div><a href="?">← Board cards</a><small>Australia &nbsp; / &nbsp; FY 2024</small>
+<header><div><a href="?">← Board cards</a> · <a href="?stats=1">Stats</a><small>Australia &nbsp; / &nbsp; FY 2024</small>
 <?php if (defined('OBC_DIRECTORY')): ?>
 <a href="?installer=1">Updates</a><a href="?pin=manage">Lock directory</a>
 <?php endif ?>
