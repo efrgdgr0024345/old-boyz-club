@@ -28,9 +28,12 @@ export PATH="$tmp:$PATH" SEC_USER_AGENT="Test test@example.invalid"
 php loader.php --sec
 grep -q 'Test excerpt with Mike Henry' public/profiles.json
 cp public/profiles.json before
+php loader.php --sec > repeat
+test "$(grep -c "Reusing extraction" repeat)" -eq 4
+cmp before public/profiles.json
 touch limited
 if php loader.php --sec 2>err; then exit 1; fi
 grep -q 429 err
-test "$(wc -l < calls)" -eq 3
+test "$(wc -l < calls)" -eq 4
 cmp before public/profiles.json
 echo 'PASS simulated SEC download, mention and stop on HTTP 429'

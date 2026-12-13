@@ -11,7 +11,7 @@
 | [GitHub REST](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) | Release lookup, checks, manifest and archive | Usually 60 requests/hour per IP unauthenticated or 5,000/hour per authenticated user. Secondary limits apply. | Manual check, then recheck before install. A release check uses three API calls, installation usually two more. |
 | [SEC EDGAR](https://www.sec.gov/about/developer-resources) | Optional BHP filing mentions in the legacy CLI importer | 10 requests/second across all machines for one user | Identify contact, serialize, pause one second between transfers, stop on refusal. Limited to US filers. |
 
-A successful pilot refresh takes four GETs. It waits one second between requests, caps each decoded document at 5 MB and stops on any HTTP error, including 429. The signed-in web action shares a five-minute cooldown per installation, or at most 12 starts and 48 GETs per hour. CLI and CI runs have separate budgets. Coordinate runs manually. Normal card views read saved data. A failed refresh leaves both cards intact.
+A cold pilot refresh takes four GETs. Fresh cached lookups (24 hours) and board documents (one hour) need no requests. On expiry, ETag or Last-Modified can avoid transferring the body. A matching SHA-256 avoids parsing even if the server returns the full document. It waits one second between requests, caps each decoded document at 5 MB and stops on any HTTP error, including 429. The signed-in web action shares a five-minute cooldown per installation, or at most 12 starts and 48 GETs per hour. CLI and CI runs have separate budgets. Coordinate runs manually. Normal card views read saved data. A failed refresh leaves both cards intact.
 
 ## Proposed historical sources
 

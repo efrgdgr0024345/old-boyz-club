@@ -8,7 +8,7 @@ A verified director-to-CEO transition contributes to the PageRank calculation. E
 
 [![Board network with adjustable weights](board-network.png)](RANKING.md)
 
-Open **How PageRank works** from the directory or network, or visit `loader.php?method=1`. The diagram uses the selected profile and applied weights. Choose any of its three highlighted peers to trace the next set of contributions. Compare the 1998 formula with our calculations, then switch between the PageRank report and Google search-engine paper in the embedded viewer. The browser loads the PDFs directly from the University of Pennsylvania and Stanford. Use **Open PDF** if your device does not display embedded PDFs.
+Open **How PageRank works** from the directory or network, or visit `loader.php?method=1`. The diagram uses the selected profile and applied weights. Arrows show points passed in both directions, including exchanges between colleagues with a shared board. Choose either highlighted peer to trace the next set of contributions. Compare the 1998 formula with our calculations, then switch between the PageRank report and Google search-engine paper in the embedded viewer. The browser loads the PDFs directly from the University of Pennsylvania and Stanford. Use **Open PDF** if your device does not display embedded PDFs.
 
 [View the methodology page layout](methodology.png)
 
@@ -16,7 +16,9 @@ The first two cards cover **BlueScope Steel** (steelmaking) and **Computershare*
 
 ![Board cards for two Australian companies](board-cards.png)
 
-Use **Refresh boards** after signing in to retrieve the two company names from the ASX research service and parse both issuers’ HTML documents. Refresh requires PHP DOM and outbound HTTPS to asx.api.markitdigital.com, www.bluescope.com and www.computershare.com. It runs at most once every five minutes per installation and saves both results together outside the web root. The dates show when the lists were checked. Directors may change between checks. The local command `php public/index.php --boards` prints a fresh JSON extract without modifying the release.
+Use **Refresh boards** after signing in to retrieve the two company names from the ASX research service and parse both issuers’ HTML documents. Refresh requires PHP DOM and outbound HTTPS to asx.api.markitdigital.com, www.bluescope.com and www.computershare.com. It runs at most once every five minutes per installation and saves both results together outside the web root. The dates show when the lists were checked. Directors may change between checks. The local command `php public/index.php --boards` prints the latest available JSON extract without modifying the release.
+
+The five refresh steps show both ASX lookups, both board documents and the final save. The latest outcome remains visible after reload. Company names are reused for 24 hours and board lists for one hour. After expiry the app uses HTTP validators when available and skips extraction on matching content hashes. The CLI importer reuses verified PDFs, extracted profiles and SEC filing matches until the content or extractor changes. It still checks the SEC submissions index for new filings.
 
 Open **2024 archive** to search 29 historical leadership profiles from the 2024 annual reports of BHP Group (10 directors and the group company secretary), Commonwealth Bank of Australia (9 directors) and Woolworths Group (9 directors). Appointment dates reflect the report wording and precision. Check the cited PDF page before relying on a result.
 

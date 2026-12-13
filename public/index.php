@@ -10,10 +10,22 @@ function issuerApi(string $ticker): string {
     return "https://asx.api.markitdigital.com/asx-research/1.0/companies/$ticker/header";
 }
 
-function documentBody(string $url): string {
+function documentBody(string $url, array $headers): array {
+    static $started = false;
+    if ($started) sleep(1);
+    $started = true;
+    $validators = [];
     $body = '';
     $client = curl_init($url);
     curl_setopt_array($client, [
+        CURLOPT_HTTPHEADER => array_values($headers),
+        CURLOPT_HEADERFUNCTION => static function ($handle, $line) use (&$validators) {
+            if (preg_match('/^(etag|last-modified): *([ -~]{1,512})$/iD',rtrim($line),$m)) {
+                $key = strtolower($m[1]);
+                $validators[$key] = ($key === 'etag' ? 'If-None-Match: ' : 'If-Modified-Since: ').$m[2];
+            }
+            return strlen($line);
+        },
         CURLOPT_USERAGENT => 'OldBoyzClub/1.0 (+https://github.com/efrgdgr0024345/old-boyz-club)',
         CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5,
         CURLOPT_ENCODING => '', CURLOPT_WRITEFUNCTION => static function ($handle, $chunk) use (&$body) {
@@ -22,10 +34,9 @@ function documentBody(string $url): string {
             return strlen($chunk);
         },
     ]);
-    if (!curl_exec($client) || curl_getinfo($client, CURLINFO_RESPONSE_CODE) !== 200) {
-        throw new RuntimeException('Source unavailable '.curl_getinfo($client, CURLINFO_RESPONSE_CODE).' at '.parse_url($url, PHP_URL_HOST));
-    }
-    return $body;
+    if (!curl_exec($client)) throw new RuntimeException('Transfer failed at '.parse_url($url,PHP_URL_HOST));
+    $status = curl_getinfo($client,CURLINFO_RESPONSE_CODE);
+    return compact('status','body','validators');
 }
 
 function directors(string $ticker, string $html): array {
@@ -73,26 +84,82 @@ function directors(string $ticker, string $html): array {
     return $rows;
 }
 
-function collectBoards(): array {
-    $boards = [];
-    foreach (BOARDS as $symbol => $url) {
-        if ($boards) sleep(1);
-        $issuer = json_decode(documentBody(issuerApi($symbol)), true, 32, JSON_THROW_ON_ERROR)['data'];
-        if (($issuer['symbol'] ?? '') !== $symbol || empty($issuer['displayName'])) {
-            throw new RuntimeException('Issuer lookup failed');
+function cachedSource(string $dir, string $url, int $ttl, callable $parse, callable $fetch, callable $report): array {
+    // Increment the version when the extraction rules change.
+    $path = $dir.'/source-'.hash('sha256', 'v1:'.$url).'.json';
+    $saved = null;
+    if (is_file($path) && !is_link($path)) {
+        $row = json_decode(file_get_contents($path), true);
+        if (isset($row['data']['checked'], $row['data']['value'], $row['data']['hash'], $row['data']['validators'])
+            && hash('sha256', json_encode($row['data'])) === ($row['digest'] ?? null)) {
+            $saved = $row['data'];
         }
-        sleep(1);
-        $html = documentBody($url);
+    }
+    if ($saved && time() >= $saved['checked'] && time()-$saved['checked'] < $ttl) {
+        $report('Reused saved result from '.gmdate('j M H:i', $saved['checked']).' UTC');
+        return $saved;
+    }
+    $headers = $saved['validators'] ?? [];
+    $report($headers ? 'Checking for changes' : 'Downloading');
+    $response = $fetch($url, $headers);
+    if ($response['status'] === 304 && $headers) {
+        $data = $saved;
+        $status = 'Unchanged · no download or extraction';
+    } elseif ($response['status'] === 200) {
+        $hash = hash('sha256', $response['body']);
+        if ($saved && $saved['hash'] === $hash) {
+            $value = $saved['value'];
+            $status = 'Same SHA-256 · reused extraction';
+        } else {
+            $report('Extracting and validating');
+            $value = $parse($response['body']);
+            $status = is_array($value) ? count($value).' directors verified' : $value;
+        }
+        $data = compact('hash','value') + ['validators'=>$response['validators']];
+    } else {
+        throw new RuntimeException('Unexpected HTTP status '.$response['status'], $response['status']);
+    }
+    $data['checked'] = time();
+    $json = json_encode(['data'=>$data,'digest'=>hash('sha256',json_encode($data, JSON_THROW_ON_ERROR))], JSON_THROW_ON_ERROR);
+    $tmp = $path.'.'.bin2hex(random_bytes(8));
+    if (file_put_contents($tmp,$json) !== strlen($json) || !chmod($tmp,0600) || !rename($tmp,$path)) {
+        @unlink($tmp);
+        throw new RuntimeException('Cannot save source cache');
+    }
+    $report($status);
+    return $data;
+}
+
+function collectBoards(string $dir, callable $progress): array {
+    $boards = [];
+    $step = 0;
+    foreach (BOARDS as $symbol => $url) {
+        ++$step;
+        $issuer = cachedSource($dir,issuerApi($symbol),86400,static function ($body) use ($symbol) {
+            $issuer = json_decode($body, true, 32, JSON_THROW_ON_ERROR)['data'] ?? [];
+            if (($issuer['symbol'] ?? '') !== $symbol || !is_string($issuer['displayName'] ?? null) || empty($issuer['displayName'])) {
+                throw new RuntimeException('Issuer lookup failed');
+            }
+            return $issuer['displayName'];
+        }, 'documentBody', fn($message)=>$progress($step,"$symbol · ASX lookup",$message));
+        ++$step;
+        $board = cachedSource($dir,$url,3600,fn($html)=>directors($symbol,$html),
+            'documentBody', fn($message)=>$progress($step,"$symbol · Board document",$message));
         $boards[$symbol] = [
-            'company' => $issuer['displayName'], 'directors' => directors($symbol, $html),
-            'checked' => gmdate('c'), 'sha256' => hash('sha256', $html),
+            'company'=>$issuer['value'], 'directors'=>$board['value'],
+            'checked'=>gmdate('c',$board['checked']), 'sha256'=>$board['hash'],
         ];
     }
     return $boards;
 }
 
 if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--boards') {
-    echo json_encode(collectBoards(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+    $dir = dirname(__DIR__).'/data';
+    if (!is_dir($dir)) mkdir($dir,0700);
+    $lock = fopen($dir.'/refresh.lock','c');
+    if (!$lock || !flock($lock, LOCK_EX|LOCK_NB)) throw new RuntimeException('Refresh in progress');
+    $result = collectBoards($dir,fn($n,$task,$message)=>fwrite(STDERR,"[$n/4] $task · $message\n"));
+    echo json_encode($result, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
     return;
 }
 
@@ -122,30 +189,71 @@ if ($hosted) {
             $boards = $cached;
         }
     }
+    $history = $home.'/last-refresh.json';
+    $last = is_file($history) ? ObcInstaller::readJson($history) : [];
+    $steps = $last['steps'] ?? [];
+    $notice = $last['notice'] ?? '';
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!is_string($_POST['refresh'] ?? null) || !hash_equals($pinAccess['csrf'], $_POST['refresh'])) {
             http_response_code(403);
             exit('Please reload the directory.');
         }
+        $stream = ($_GET['progress'] ?? '') === '1';
+        if ($stream) {
+            header('Content-Type: application/x-ndjson');
+            header('X-Accel-Buffering: no');
+            @ini_set('zlib.output_compression','0');
+            ignore_user_abort(true);
+        }
+        $emit = static function (array $event) use ($stream) {
+            if (!$stream) return;
+            echo json_encode($event,JSON_THROW_ON_ERROR)."\n";
+            if (ob_get_level()) @ob_flush();
+            flush();
+        };
+        $progress = static function ($step,$task,$message) use (&$steps,&$currentTask,$emit) {
+            $currentTask = $task;
+            $steps[$step] = "$task · $message";
+            $emit(['step'=>$step,'label'=>$steps[$step]]);
+        };
         $lock = fopen($home.'/refresh.lock', 'c+');
+        $ok = $started = false;
+        $currentTask = 'Starting refresh';
         try {
-            if (!flock($lock, LOCK_EX | LOCK_NB) || time() - (int)stream_get_contents($lock) < 300) {
+            if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+                $notice = 'A refresh is already running. Reload shortly to see the result.';
+            } elseif (time() - (int)stream_get_contents($lock) < 300) {
                 $notice = 'Refresh is limited to once every five minutes. Showing the last saved boards.';
             } else {
                 rewind($lock);
                 fwrite($lock, (string)time());
                 fflush($lock);
-                $fresh = collectBoards();
+                $started = true;
+                $steps = [];
+                $fresh = collectBoards($home,$progress);
+                $progress(5,'Both boards','Validating and saving');
                 if (!validBoards($fresh)) throw new RuntimeException('Incomplete boards');
                 ObcInstaller::jsonFile($cache, $fresh);
                 $boards = $fresh;
-                $notice = 'Both boards refreshed from company documents.';
+                $ok = true;
+                $progress(5,'Both boards',array_sum(array_map('count',array_column($boards,'directors'))).' seats saved');
+                $notice = 'Both boards refreshed · '.gmdate('j M Y H:i').' UTC';
             }
         } catch (Throwable $error) {
             error_log('Board refresh failed: '.$error->getMessage());
-            $notice = 'The refresh could not be verified. Both saved boards are unchanged.';
+            $code = $error->getCode();
+            $notice = $currentTask.' failed'.($code>=400 && $code<600 ? " (HTTP $code)" : '').'. Both saved boards are unchanged.';
+            if ($steps) $steps[array_key_last($steps)] = $currentTask.' · Failed';
         } finally {
-            fclose($lock);
+            if ($started) {
+                try { ObcInstaller::jsonFile($history,compact('notice','steps')); }
+                catch (Throwable) { $notice .= ' Could not save the activity log.'; $ok = false; }
+            }
+            if ($lock) fclose($lock);
+        }
+        if ($stream) {
+            $emit(['ok'=>$ok,'notice'=>$notice]);
+            return;
         }
     }
 }
@@ -369,7 +477,14 @@ if (isset($_GET['network']) || isset($_GET['method'])) {
         header('Referrer-Policy: no-referrer');
         $method = static fn($who,$paper) => '?'.e(http_build_query(
             ['method'=>1,'person'=>$who,'company'=>$who===$id ? $choice : '','paper'=>$paper]+$scenario));
-        $samples = array_slice($incoming, 0, 3, true);
+        $nodes = [$id];
+        if ($incoming) {
+            $first = array_key_first($incoming);
+            $nodes[] = $first;
+            $others = array_slice($incoming, 1, null, true);
+            $mutual = array_intersect_key($others, $graph['edges'][$first] ?? []);
+            if ($others) $nodes[] = array_key_first($mutual ?: $others);
+        }
         $priorSum = array_sum(array_column($scores,'points'));
         $d = $weights['flow']/100;
 ?>
@@ -394,12 +509,11 @@ section{margin:38px 0 46px}.lead{margin:11px 0 22px;max-width:79ch}
 .fig{display:grid;grid-template-columns:1.08fr 1fr}
 .map{background:#113c40;color:#f7fcfa;padding:24px;display:flex;flex-direction:column;justify-content:space-between}
 .map small{color:#b1e4d7}.map h2{margin-top:8px;font-size:30px}.map p{color:#cfe2dd;font-size:13px}
-.map a{color:white}.mesh{display:grid;grid-template-columns:repeat(3,1fr);position:relative;isolation:isolate;margin:22px 0;gap:12px}
-.mesh svg{position:absolute;width:100%;height:100%;z-index:-1}
-.hub{grid-column:1/-1;justify-self:center;display:grid;align-content:center;width:126px;height:126px;border:1px solid #a8e6d1;border-radius:50%;text-align:center;background:#194f51;box-shadow:0 0 0 7px #ffffff0b}
-.hub strong{font:38px Georgia;color:#c9f7c7}.hub span{font-size:12px}
-.mesh a{display:block;margin-top:58px;border:1px solid #76a4a0;border-radius:10px;font-size:13px;text-align:center;padding:10px 4px;background:#1f5154;overflow-wrap:anywhere;text-decoration:none}
-.mesh a:hover{background:#2e6565}.mesh a b{display:block;color:#d3f5c5;font:normal 23px Georgia;margin:4px 0}
+.mesh{position:relative;margin:20px auto;width:100%;max-width:550px;container-type:inline-size}
+.mesh svg{display:block;width:100%}
+.mesh .node{display:flex;flex-direction:column;align-items:center;justify-content:center;position:absolute;width:35%;height:25%;border:1px solid #76a4a0;border-radius:12px;font-size:clamp(11px,3.3cqw,17px);line-height:1.1;text-align:center;padding:3px;color:#fff;background:#1f5154;text-decoration:none;overflow-wrap:anywhere}
+.mesh .n0{width:44%;left:28%;top:0;background:#215855}.mesh .n1{bottom:0;left:0}.mesh .n2{bottom:0;right:0}
+.mesh .node:hover{background:#30676a}.mesh b{color:#d3f5c5;font:normal 5.5cqw Georgia;margin-top:4px}
 .inputs{padding:24px 26px}.inputs dl{margin:6px 0 16px}
 dt{font-weight:650;display:flex;justify-content:space-between;gap:8px;margin-top:12px}
 dt b{color:#165267;font-variant-numeric:tabular-nums}
@@ -428,19 +542,41 @@ dd{margin:2px 0 0;font-size:14px;color:#455e62}
 <div class="map">
 <div><small>Selected director · Rank <?=$score['place']?> of <?=count($people)?></small><h2><?=e($person['name'])?></h2></div>
 <div class="mesh">
-<svg viewBox="0 0 300 240" preserveAspectRatio="none" aria-hidden="true">
-<?php foreach (array_keys($samples) as $n => $peer): $x = 50+100*$n; ?>
-<path d="M150 50 Q <?=$x?> 83 <?=$x?> 187" stroke="#c9f7c7" stroke-width="1.6" fill="none"/>
-<path d="M150 50 Q <?=$x+24?> 100 <?=$x+6?> 187" stroke="#a0cecb" stroke-dasharray="4 4" fill="none"/>
+<svg viewBox="0 0 500 410" aria-label="Points passed in each direction during the final PageRank round" role="img">
+<defs>
+<?php foreach (['#c7f1ae','#ffcf95'] as $dir=>$colour): ?>
+<marker id="tip<?=$dir?>" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="<?=$colour?>"/></marker>
 <?php endforeach ?>
+</defs>
+<?php
+// Each pair uses two lanes. Label the amount credited to the receiving node.
+foreach ([
+    [0,1, [[178,103,62,301],[125,301,237,103]]],
+    [2,0, [[438,301,322,103],[263,103,375,301]]],
+    [1,2, [[179,331,321,331],[321,383,179,383]]],
+] as [$a,$b,$lanes]):
+    if (!isset($nodes[$b],$nodes[$a],$graph['edges'][$nodes[$a]][$nodes[$b]])) continue;
+    foreach ($lanes as $dir=>[$x1,$y1,$x2,$y2]):
+        $from = $nodes[$dir ? $b : $a];
+        $to = $nodes[$dir ? $a : $b];
+        $value = number_format($scores[$to]['incoming'][$from],2);
+        $colour = $dir ? '#ffcf95' : '#c7f1ae';
+        $x = ($x1+$x2)/2; $y = ($y1+$y2)/2;
+?>
+<g class="lane">
+<title><?=e($people[$from]['name'])?> to <?=e($people[$to]['name'])?> · <?=$value?> points</title>
+<line x1="<?=$x1?>" y1="<?=$y1?>" x2="<?=$x2?>" y2="<?=$y2?>" stroke="<?=$colour?>" stroke-width="3" marker-end="url(#tip<?=$dir?>)"/>
+<rect x="<?=$x-32?>" y="<?=$y-16?>" width="64" height="32" rx="10" fill="#113c40" stroke="<?=$colour?>"/>
+<text x="<?=$x?>" y="<?=$y+7?>" fill="<?=$colour?>" font-size="19" font-weight="600" text-anchor="middle"><?=$value?></text>
+</g>
+<?php endforeach; endforeach ?>
 </svg>
-<div class="hub"><strong><?=number_format($score['score'],1)?></strong><span>Relative score</span></div>
-<?php foreach ($samples as $peer => $amount): ?>
-<a href="<?=$method($peer,$paper)?>"><?=e($people[$peer]['name'])?><b>+<?=number_format($amount,2)?></b>Return <?=number_format($scores[$peer]['incoming'][$id],2)?></a>
+<?php foreach ($nodes as $n=>$node): ?>
+<a class="node n<?=$n?>" href="<?=$method($node,$paper)?>"><?=e($people[$node]['name'])?><b><?=number_format($scores[$node]['score'],1)?></b></a>
 <?php endforeach ?>
 </div>
 <div><small>Service <?=number_format($score['service'],1)?> · Network <?=number_format($score['network'],1)?></small>
-<p>Showing <?=count($samples)?> of <?=count($incoming)?> colleagues by points received. Solid lines show points in, dashed lines show points returned. Select a colleague to see their calculation.</p></div>
+<p>Each arrow shows points sent to the person it points to. The boxes show overall scores. Select a colleague to explore their links. This sample shows <?=count($nodes)-1?> of <?=count($incoming)?> colleagues, with shared ties where available.</p></div>
 </div>
 <div class="inputs"><small>Applied weights</small>
 <dl><dt>Network share <b>d = <?=$weights['flow']?>%</b></dt><dd>How much of each round comes from colleagues. The remaining <?=round(100-$weights['flow'],2)?>% comes from service.</dd>
@@ -636,6 +772,7 @@ Director from <?=e($event['appointed'])?> → CEO from <?=e($event['ceo'])?><br>
     return;
 }
 if (!isset($_GET['archive'])):
+if ($hosted) header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; script-src 'nonce-$styleNonce'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 ?>
 <!doctype html>
 <html lang="en-AU">
@@ -643,6 +780,7 @@ if (!isset($_GET['archive'])):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Board cards · Old Boyz Club</title>
 <style<?=isset($styleNonce) ? ' nonce="'.e($styleNonce).'"' : ''?>>
+#activity{padding:18px;background:#e2efea;border-radius:12px;margin:0 0 22px}#activity ol{padding-left:22px;font-size:14px;margin-bottom:0}#activity progress{width:100%;accent-color:#165955}
 *{box-sizing:border-box}body{margin:0;color:#192f35;background:#f6f5ef;font:16px/1.45 system-ui}
 header,main{max-width:1130px;margin:auto;padding:0 24px}
 header,nav,.intro,.foot,.row,.line,.actions{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
@@ -675,9 +813,66 @@ main>p{margin-bottom:30px}aside{font-size:14px;margin:22px 0 50px;color:#53636a}
 </nav></header>
 <main>
 <div class="intro"><div><h1>Board cards</h1><p>Australia &nbsp; / &nbsp; <?=count($boards)?> companies &nbsp; / &nbsp; <?=array_sum(array_map('count',array_column($boards,'directors')))?> board seats</p></div>
-<?php if ($hosted): ?><form method="post"><input type="hidden" name="refresh" value="<?=e($pinAccess['csrf'])?>"><button>↻ Refresh boards</button></form><?php endif ?>
+<?php if ($hosted): ?><form id="refresh" method="post"><input type="hidden" name="refresh" value="<?=e($pinAccess['csrf'])?>"><button>↻ Refresh boards</button></form><?php endif ?>
 </div>
-<?php if ($notice): ?><p role="status"><?=e($notice)?></p><?php endif ?>
+<?php if ($hosted): ?>
+<section id="activity" <?=$notice ? '' : 'hidden'?>>
+<strong role="status"><?=e($notice)?></strong> <span></span>
+<progress max="5" value="0" hidden aria-label="Refresh progress"></progress>
+<ol><?php foreach ($steps as $step): ?><li><?=e($step)?></li><?php endforeach ?></ol>
+</section>
+<script nonce="<?=e($styleNonce)?>">
+const form = document.querySelector('#refresh'), log = document.querySelector('#activity');
+if (window.fetch && window.ReadableStream && window.TextDecoder) form.onsubmit = async event => {
+    event.preventDefault();
+    const button = form.querySelector('button'), bar = log.querySelector('progress');
+    if (button.disabled) return;
+    button.disabled = true;
+    const text = log.querySelector('strong'), clock = log.querySelector('span'), list = log.querySelector('ol');
+    list.replaceChildren();
+    log.hidden = bar.hidden = false;
+    bar.value = 0;
+    text.textContent = 'Starting refresh…';
+    const start = Date.now();
+    const timer = setInterval(()=>clock.textContent = ' · '+Math.floor((Date.now()-start)/1000)+'s elapsed',1000);
+    try {
+        const response = await fetch('?progress=1',{method:'POST',body:new FormData(form)});
+        if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+            text.textContent = 'Refresh unavailable. Reload to check your PIN session and saved boards.';
+            return;
+        }
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+            const part = await reader.read();
+            if (part.done) throw Error();
+            buffer += decoder.decode(part.value,{stream:true});
+            const lines = buffer.split('\n');
+            buffer = lines.pop();
+            for (const line of lines) {
+                const update = JSON.parse(line);
+                if (update.notice) {
+                    text.textContent = update.notice;
+                    if (update.ok) { bar.value = 5; location.replace(location.pathname); }
+                    return;
+                }
+                bar.value = update.step-1;
+                text.textContent = update.step+' of 5 · '+update.label;
+                if (list.children.length < update.step) list.append(document.createElement('li'));
+                list.lastElementChild.textContent = update.label;
+            }
+        }
+    } catch {
+        text.textContent = 'Progress interrupted. Reload to check the saved result before retrying.';
+    } finally {
+        clearInterval(timer);
+        button.disabled = false;
+        bar.hidden = true;
+    }
+};
+</script>
+<?php endif ?>
+
 <div class="grid">
 <?php foreach ($boards as $ticker => $board):
     $steel = $ticker === 'BSL';

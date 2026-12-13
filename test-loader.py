@@ -103,6 +103,9 @@ with tempfile.TemporaryDirectory() as tmp:
             assert 'BlueScope Steel' in request() and 'Mike Henry' in request('?archive=1')
             method = request('?method=1&person=michelle-hinchliffe&flow=85&w%5BBHP%5D=3')
             assert 'Michelle Hinchliffe' in method and 'd = 85%' in method and 'BHP 3×' in method
+            assert method.count('class="lane"') == 6
+            for a,b in [('Michelle Hinchliffe','Ken MacKenzie'),('Michelle Hinchliffe','Mike Henry'),('Mike Henry','Ken MacKenzie')]:
+                assert f'{a} to {b} ·' in method and f'{b} to {a} ·' in method
             assert 'PR(A)' in method and '16.50 /' in method and 'pagerank.pdf#view=FitH' in method
             assert 'Brin98Anatomy.pdf#view=FitH' in request('?method=1&paper=anatomy')
             assert 'example.com' not in request('?method=1&paper=https://example.com')
@@ -125,7 +128,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'up to date' in request('?installer=1', action='check', csrf=token(page, 'csrf'))
         request(refresh='invalid', status=403)
         if os.getenv('OBC_TEST_SOURCES') == '1':
-            page = request(refresh=token(request(), 'refresh'))
+            stream = request('?progress=1',refresh=token(request(), 'refresh'))
+            events = list(map(json.loads,stream.splitlines()))
+            assert events[-1]['ok'], events
+            assert sorted(set(event['step'] for event in events[:-1])) == [1,2,3,4,5]
+            page = request()
             assert 'Both boards refreshed' in page
             saved = list(root.glob('.obc-*/boards.json'))
             assert len(saved) == 1
@@ -135,6 +142,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert card['sha256'] in request()
                 print(card['company'], len(card['directors']))
             assert 'once every five minutes' in request(refresh=token(page, 'refresh'))
+            (saved[0].parent / 'refresh.lock').write_text('0')
+            repeated = request(refresh=token(page,'refresh'))
+            assert repeated.count('Reused saved result') == 4
+            assert json.loads(saved[0].read_text()) == boards
         request(pin_action='logout', pin_csrf=token(request('?pin=manage')))
         assert 'Enter your PIN' in request()
         assert 'Computershare' in request(pin_action='login', pin_csrf=token(request()), pin=pin)

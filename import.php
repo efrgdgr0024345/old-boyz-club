@@ -4,7 +4,11 @@ declare(strict_types=1);
 require_once __DIR__.'/reports.php';
 
 function download(string $url, string $path, string $agent, ?string $sha = null): void {
-    if ($sha && is_file($path) && hash_file('sha256', $path) === $sha) return;
+    if ($sha && is_file($path) && hash_file('sha256', $path) === $sha) {
+        echo "Reusing verified $path\n";
+        return;
+    }
+    echo "Downloading $path\n";
     // Serialize calls and wait a full second between transfers. Never retry a refusal.
     sleep(1);
     $tmp = $path.'.part';
@@ -30,6 +34,21 @@ function saveJson(string $path, array $data): void {
     if (file_put_contents($path.'.tmp', $json."\n") === false || !rename($path.'.tmp', $path)) {
         throw new RuntimeException("Cannot write $path");
     }
+}
+
+function cachedExtraction(string $path, string $key, callable $extract): array {
+    if (is_file($path)) {
+        $saved = json_decode(file_get_contents($path), true);
+        if (($saved['key'] ?? '') === $key && is_array($saved['result'] ?? null)
+            && ($saved['digest'] ?? '') === hash('sha256',json_encode($saved['result']))) {
+            echo "Reusing extraction $path\n";
+            return $saved['result'];
+        }
+    }
+    echo "Extracting $path\n";
+    $result = $extract();
+    saveJson($path, compact('key','result') + ['digest'=>hash('sha256',json_encode($result,JSON_THROW_ON_ERROR))]);
+    return $result;
 }
 
 function filings(array $recent): array {
@@ -64,15 +83,22 @@ function importSec(array $people): void {
     foreach ($docs as $doc) {
         $base = 'data/'.$doc['number'];
         if (!is_file($base.'.html')) download($doc['url'], $base.'.html', $agent);
-        $text = filingText(file_get_contents($base.'.html'));
-        if ($text === '' || file_put_contents($base.'.txt', $text) === false) throw new RuntimeException('Missing filing text');
-        foreach ($people as &$person) {
-            if ($person['company'] !== REPORTS['bhp'][0]) continue;
-            if (preg_match('/.{0,90}\b'.preg_quote($person['name'], '/').'\b.{0,100}/iu', $text, $match)) {
-                $person['mentions'][] = $doc + ['excerpt' => $match[0]];
+        else echo "Reusing filing $base.html\n";
+        $key = hash_file('sha256',$base.'.html').':'.hash_file('sha256',__FILE__).':'.hash_file('sha256',__DIR__.'/reports.php');
+        $key .= ':'.hash('sha256',json_encode(array_column($people,'name')));
+        $hits = cachedExtraction($base.'.mentions.json',$key,static function () use ($people,$base) {
+            $text = filingText(file_get_contents($base.'.html'));
+            if ($text === '' || file_put_contents($base.'.txt', $text) !== strlen($text)) throw new RuntimeException('Missing filing text');
+            $hits = [];
+            foreach ($people as $i=>$person) {
+                if ($person['company'] !== REPORTS['bhp'][0]) continue;
+                if (preg_match('/.{0,90}\b'.preg_quote($person['name'], '/').'\b.{0,100}/iu', $text, $match)) {
+                    $hits[$i] = $match[0];
+                }
             }
-        }
-        unset($person);
+            return $hits;
+        });
+        foreach ($hits as $i=>$excerpt) $people[$i]['mentions'][] = $doc + compact('excerpt');
     }
     saveJson('data/filings.json', $docs);
     saveJson('public/profiles.json', $people);
@@ -87,7 +113,11 @@ function loadReports(bool $sec): void {
     $people = [];
     foreach (REPORTS as $code => $report) {
         download(MIRROR.$code.'_2024.pdf', "data/$code.pdf", 'OldBoyzClub/1.0', $report[4]);
-        array_push($people, ...profiles($code, "data/$code.pdf", "data/$code-board.txt"));
+        $key = $report[4].':'.hash_file('sha256',__DIR__.'/reports.php');
+        $rows = cachedExtraction("data/$code.profiles.json",$key,
+            fn()=>profiles($code, "data/$code.pdf", "data/$code-board.txt"));
+        echo $report[0].' · '.count($rows)." profiles\n";
+        array_push($people,...$rows);
     }
     if ($sec) importSec($people);
     else saveJson('public/profiles.json', $people);
