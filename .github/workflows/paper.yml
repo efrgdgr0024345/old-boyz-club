@@ -1,0 +1,36 @@
+name: Paper availability
+on: push
+permissions: {}
+jobs:
+  paper:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install pypdf requests
+          python - <<'PY'
+          from concurrent.futures import ThreadPoolExecutor
+          from pypdf import PdfReader
+          import requests,io,re
+          def check(url):
+              try:
+                  r=requests.get(url,timeout=10)
+                  if r.content.startswith(b'%PDF'):
+                      doc=PdfReader(io.BytesIO(r.content))
+                      title=doc.pages[0].extract_text()[:175]
+                      details=str(len(doc.pages))+' '+re.sub(r'[^a-zA-Z0-9 ,.]','',title)
+                  else:
+                      details=str(re.findall(r'https?://[^" ]{1,160}\.pdf',r.text)[:3])
+                  print('::notice::',r.url,r.status_code,r.headers.get('Content-Disposition'),r.headers.get('X-Frame-Options'),r.headers.get('Content-Security-Policy','')[:70],details)
+              except Exception as exc:print('::notice::',url,str(exc)[:100])
+          with ThreadPoolExecutor(5) as pool:
+              list(pool.map(check,[
+                  'https://ilpubs.stanford.edu:8090/422/1/1999-66.pdf',
+                  'https://research.google/pubs/the-pagerank-citation-ranking-bringing-order-to-the-web/',
+                  'https://storage.googleapis.com/pub-tools-public-publication-data/pdf/334.pdf',
+                  'https://snap.stanford.edu/class/cs224w-readings/Page98PageRank.pdf',
+                  'https://www.cis.upenn.edu/~mkearns/teaching/NetworkedLife/pagerank.pdf',
+                  'https://www.cs.princeton.edu/courses/archive/spring05/cos598E/bib/pagerank.pdf',
+                  'https://www.stat.uchicago.edu/~lekheng/meetings/mathofranking/ref/pagebrin.pdf',
+                  'https://snap.stanford.edu/class/cs224w-readings/Brin98Anatomy.pdf',
+                  'https://www.cs.cornell.edu/courses/cs685/2002fa/data/PageRank.pdf']))
+          PY
