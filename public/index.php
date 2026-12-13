@@ -149,16 +149,41 @@ if ($hosted) {
         }
     }
 }
+// For month-only evidence, require the entire board-start month to precede
+// the earliest possible CEO start. Never infer a promotion from a title.
+function laterCeoStart(string $appointed, string $ceo, int $through): bool {
+    $date = static function (string $value, bool $latest): ?DateTimeImmutable {
+        foreach (['j F Y', 'F Y'] as $format) {
+            $parsed = DateTimeImmutable::createFromFormat('!'.$format, $value);
+            if ($parsed && $parsed->format($format) === $value) {
+                return $latest && $format === 'F Y' ? $parsed->modify('last day of this month') : $parsed;
+            }
+        }
+        return null;
+    };
+    $start = $date($appointed, true);
+    $promotion = $date($ceo, false);
+    return $start && $promotion && $start < $promotion && (int)$promotion->format('Y') <= $through;
+}
+
 // Historical records use reviewed person IDs. Live names stay local to each issuer
 // until their cross-company identities can be verified.
 function boardGraph(array $snapshot, array $boards): array {
     $people = $rosters = $companies = $members = $edges = [];
-    $seat = static function ($code, $company, $roster, $id, $name, $role, $appointed, $source, $note = '')
+    $seat = static function ($code, $company, $roster, $id, $name, $role, $appointed, $source, $note = '', $ceo = '')
         use (&$people, &$rosters, &$companies, &$members) {
         $last = (int)substr($roster, 0, 4);
         $first = $appointed ? (int)substr($appointed, -4) : $last;
         if ($first < 1800 || $first > $last || $last > 2200) throw new RuntimeException('Invalid service dates');
         $people[$id]['name'] = $name;
+        if ($ceo && $source && laterCeoStart($appointed, $ceo, $last)) {
+            $year = (int)substr($ceo, -4);
+            // Repeated reports of one transition earn a single award per issuer.
+            $existing = $people[$id]['promotions'][$code] ?? null;
+            if (!$existing || $year < $existing['year']) {
+                $people[$id]['promotions'][$code] = compact('year','appointed','ceo','source');
+            }
+        }
         $people[$id]['seats'][] = compact('code','company','roster','role','appointed','source','note','first','last');
         foreach (range($first, $last) as $year) $people[$id]['years'][$year][$code] = true;
         $companies[$code] = $company;
@@ -166,8 +191,8 @@ function boardGraph(array $snapshot, array $boards): array {
     };
     foreach ($snapshot as $row) {
         if (!isset($row['ticker']) && preg_match('~director|chair~i', $row['role'])) {
-            $seat($row['company_id'], $row['company'], $row['year'].' annual report', $row['person_id'],
-                $row['name'], $row['role'], $row['appointed'], $row['source'], $row['detail']);
+            $seat($row['company_id'], $row['company'], $row['roster_label'] ?? $row['year'].' annual report', $row['person_id'],
+                $row['name'], $row['role'], $row['appointed'], $row['source'], $row['detail'], $row['ceo_appointed'] ?? '');
         }
     }
     foreach ($boards as $ticker => $board) {
@@ -197,6 +222,7 @@ function boardWeights(array $input, array $companies): array {
     $weights = [
         'flow' => $read($input['flow'] ?? null, 35, 0, 85),
         'tenure' => $read($input['tenure'] ?? null, 10, 0, 50),
+        'ceo' => $read($input['ceo'] ?? null, 50, 0, 200),
         'repeat' => $read($input['repeat'] ?? null, 100, 0, 300),
     ];
     foreach ($companies as $code => $_) {
@@ -206,7 +232,7 @@ function boardWeights(array $input, array $companies): array {
 }
 
 function rankBoards(array $graph, array $weights): array {
-    $base = $transition = $breakdown = [];
+    $base = $transition = $breakdown = $awards = [];
     foreach ($graph['people'] as $id => $person) {
         // Count each company once per calendar year, even across role changes.
         ksort($person['years']);
@@ -218,6 +244,10 @@ function rankBoards(array $graph, array $weights): array {
                 $bonus = min(9, $streak[$code]-1) * $weights['tenure']/100;
                 $breakdown[$id][$year][$code] = $weights['w'][$code] * (1 + $bonus);
             }
+        }
+        foreach ($person['promotions'] ?? [] as $code => $event) {
+            $awards[$id][$code] = $weights['w'][$code] * $weights['ceo']/100;
+            $breakdown[$id][$event['year']][$code] += $awards[$id][$code];
         }
         $base[$id] = array_sum(array_map('array_sum', $breakdown[$id]));
         $links = [];
@@ -254,6 +284,7 @@ function rankBoards(array $graph, array $weights): array {
         $scores[$id] = [
             'score' => round($scale*$mass, 1), 'service' => $scale*$restart*$prior[$id],
             'network' => $scale*($mass-$restart*$prior[$id]), 'points' => $base[$id],
+            'awards' => $awards[$id] ?? [],
             'years' => $breakdown[$id], 'iterations' => $iteration, 'mass' => $mass,
         ];
     }
@@ -324,6 +355,9 @@ button:hover{background:#0f3846}summary{cursor:pointer;color:#164d60;font-weight
 details{margin-top:12px}.multipliers-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .multipliers-grid label{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .multipliers-grid input{width:74px;flex:none}.adjust{color:#52656b;font-size:14px}
+.star{color:#996000}a[aria-current=true] .star{color:#ffd36e}
+.promotion{background:#fff4d6;border-left:3px solid #dc9d16;padding:12px;border-radius:6px;color:#503b12}
+.controls label{flex:1;min-width:145px}
 .score strong{font:normal 40px Georgia;color:#164d60}small{color:#416065;font:600 12px monospace}
 .split,.year{font-variant-numeric:tabular-nums;font-size:14px}.split span{border-radius:6px;padding:6px 12px;background:#e0efeb}
 .split span+span{background:#f1e6ee}.year{border-bottom:1px solid #d9e3dd;padding:8px 0}
@@ -342,6 +376,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <div class="controls">
 <label>Network share (%)<input name="flow" type="number" required step="any" min="0" max="85" value="<?=$weights['flow']?>"></label>
 <label>Tenure bonus (%)<input name="tenure" type="number" required step="any" min="0" max="50" value="<?=$weights['tenure']?>"></label>
+<label>CEO transition (%)<input name="ceo" type="number" required step="any" min="0" max="200" value="<?=$weights['ceo']?>"></label>
 <label>Repeat ties (%)<input name="repeat" type="number" required step="any" min="0" max="300" value="<?=$weights['repeat']?>"></label>
 <button>Recalculate</button><a href="<?=$link($choice,$id,true)?>">Reset</a>
 </div>
@@ -355,6 +390,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 </form>
 <details><summary>How the score works</summary>
 <p>Each calendar year on a board earns its company weight. The tenure bonus adds a percentage of that weight for each consecutive prior year on the same board, capped at nine increases. A break resets it. With a 10% bonus, three years at 1× earn 1 + 1.1 + 1.2 points.</p>
+<p><span class="star">★</span> A verified move from director to CEO at the same company earns a one-time bonus in the appointment year. At 50%, a 1× company adds 0.5 service points before ranking. Set this to 0 to remove the bonus. Simultaneous appointments and uncertain sequences earn no bonus.</p>
 <p>Network share controls how much score flows between fellow directors at each step. A pair gets one link for their first shared company and the repeat percentage for each additional company. Set network share to zero for service alone. Scores settle after <?=$score['iterations']?> iterations in this scenario.</p>
 <p>The top score is 100. Company filters keep the global ranking. Bookmark the URL after recalculating to retain your weights. Scores reflect the records available and cannot establish personal power or favouritism.</p>
 </details>
@@ -367,7 +403,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <?php endforeach ?></nav>
 <nav aria-label="People"><h3>People · score</h3>
 <?php foreach ($ids as $key): ?>
-<a class="line" href="<?=$link($choice,$key)?>#profile" aria-current="<?=$id===$key?'true':'false'?>"><span><?=e($people[$key]['name'])?></span> <b><?=number_format($scores[$key]['score'],1)?></b></a>
+<a class="line" href="<?=$link($choice,$key)?>#profile" aria-current="<?=$id===$key?'true':'false'?>"><span><?=e($people[$key]['name'])?><?php if (!empty($people[$key]['promotions'])): ?> <span class="star" role="img" aria-label="Director became CEO" title="Director became CEO">★</span><?php endif ?></span> <b><?=number_format($scores[$key]['score'],1)?></b></a>
 <?php endforeach ?></nav>
 <article id="profile">
 <div class="score"><div><small>RANK <?=$score['place']?> OF <?=count($people)?></small><h2><?=e($person['name'])?></h2></div><strong><?=number_format($score['score'],1)?></strong></div>
@@ -376,9 +412,14 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <div class="facts"><?=count($person['years'])?> calendar <?=count($person['years'])===1?'year':'years'?> · <?=$boardCount?> board<?=$boardCount===1?'':'s'?> · <?=count($peers)?> fellow directors</div>
 <p><?=array_sum(array_map('count', $person['years']))?> board-years · <?=count($repeated)?> repeated connections across companies</p>
 <?php if (empty($person['seats'][0]['appointed'])): ?><p class="warning">Snapshot only. The appointment date is unknown, so only the observation year counts.</p><?php endif ?>
+<?php foreach ($person['promotions'] ?? [] as $code => $event): ?>
+<p class="promotion"><strong><span class="star">★</span> Director to CEO · <?=e($companies[$code])?></strong><br>
+Director from <?=e($event['appointed'])?> → CEO from <?=e($event['ceo'])?><br>
++<?=number_format($score['awards'][$code],2)?> service points in <?=$event['year']?> · <a href="<?=e($event['source'])?>">Appointment evidence ↗</a></p>
+<?php endforeach ?>
 <details class="points"><summary><?=number_format($score['points'],2)?> weighted service points · View by year</summary>
 <?php foreach ($score['years'] as $year => $seats): ?>
-<div class="year"><b><?=$year?></b> <?php foreach ($seats as $code => $points): ?><span><?=e($companies[$code])?> +<?=number_format($points,2)?></span><?php endforeach ?></div>
+<div class="year"><b><?=$year?></b> <?php foreach ($seats as $code => $points): ?><span><?=e($companies[$code])?> +<?=number_format($points,2)?><?=($person['promotions'][$code]['year'] ?? null) === $year ? ' ★' : ''?></span><?php endforeach ?></div>
 <?php endforeach ?>
 <p>Service points set the initial share before network calculations and scaling.</p></details>
 <?php foreach ($person['seats'] as $seat): ?>
@@ -391,7 +432,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <?php endforeach ?></div></section>
 <?php endforeach ?>
 </article></main>
-<footer>Partial calendar years count once per board from the reported appointment through the roster year. Company secretaries without a board seat are excluded. Names link only when a roster shows co-service. Cross-company identities require verification. Coverage is incomplete.</footer>
+<footer>Macquarie Group coverage includes only shared directors named in the Bank report. The two entities count separately. Partial calendar years count once per board from the reported appointment through the roster year. Company secretaries without a board seat are excluded. Names link only when a roster shows co-service. Cross-company identities require verification. Coverage is incomplete.</footer>
 </html>
 <?php
     return;

@@ -102,11 +102,14 @@ with tempfile.TemporaryDirectory() as tmp:
             assert loader.read_bytes() == (updated if valid else old)
             assert 'BlueScope Steel' in request() and 'Mike Henry' in request('?archive=1')
             network = request('?network=1&person=michelle-hinchliffe')
-            assert '3 calendar years · 2 boards · 21 fellow directors' in network
+            assert '3 calendar years · 3 boards · 21 fellow directors' in network
             assert 'Michelle Hinchliffe' in network and 'Stefanie Wilkinson' not in network
-            assert '6 board-years' in network and '6.60 weighted service points' in network
+            assert '9 board-years' in network and '9.90 weighted service points' in network
             custom = request('?network=1&person=michelle-hinchliffe&w%5BBHP%5D=4')
-            assert 'Default rank' in custom and '16.50 weighted service points' in custom
+            assert 'Default rank' in custom and '19.80 weighted service points' in custom
+            ceo = request('?network=1&person=804f09688e2eb3b2')
+            assert 'Director to CEO · Macquarie Group' in ceo and '+0.50 service points in 2018' in ceo
+            assert '+0.00 service points in 2018' in request('?network=1&person=804f09688e2eb3b2&ceo=0')
             assert 'Scott Perkins' in request('?network=1&company=WOW')
             assert '9 calendar years' in request('?network=1&company=BHP&person=' +
                 hashlib.sha256(b'BHP Group\0Ken MacKenzie').hexdigest()[:16])

@@ -2,7 +2,9 @@
 
 **[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md)
 
-Open **Board network** to explore six companies. Choose a person to see annual service, board colleagues, source documents and a relative score. Adjust company weights, tenure, network share and repeat ties, then **Recalculate**. See [how scoring works and what the data covers](RANKING.md).
+Open **Board network** to explore seven companies. Choose a person to see annual service, board colleagues, source documents and a relative score. Adjust company weights, tenure, CEO transition bonus, network share and repeat ties, then **Recalculate**. See [how scoring works and what the data covers](RANKING.md).
+
+A ★ marks a verified move from director to CEO at the same company. Select Shemara Wikramanayake to see the 2018 Macquarie Group example. The Group roster is partial and overlaps with Macquarie Bank.
 
 [![Board network with adjustable weights](board-network.png)](RANKING.md)
 

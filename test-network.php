@@ -47,5 +47,33 @@ verifyRank(rankBoards($paths,$limit)['A']['iterations']<200, 'Convergence at max
 $real = boardGraph($snapshot,$boards);
 $results = rankBoards($real,boardWeights([],$real['companies']));
 verifyRank(count($real['edges']['michelle-hinchliffe']) === 21 &&
-    count($results['michelle-hinchliffe']['years']) === 3 && count($results['michelle-hinchliffe']['years'][2022]) === 2,
-    'Verified cross-company identity keeps two seats per year and distinct peers');
+    count($results['michelle-hinchliffe']['years']) === 3 && count($results['michelle-hinchliffe']['years'][2022]) === 3,
+    'Verified cross-company identity keeps three seats per year and distinct peers');
+
+verifyRank(laterCeoStart('August 2018', 'December 2018', 2024)
+    && laterCeoStart('1 August 2018', '2 August 2018', 2024), 'Ordered same-year appointments qualify');
+foreach ([
+    ['', 'December 2018'], ['August 2018',''], ['2018','December 2018'],
+    ['August 2018','15 August 2018'], ['15 August 2018','August 2018'],
+    ['1 August 2018','1 August 2018'], ['August 2018','July 2018'],
+    ['August 2018','December 2025'], ['31 February 2018','December 2018'],
+] as [$start,$ceo]) {
+    if (laterCeoStart($start,$ceo,2024)) throw new RuntimeException("Incorrect CEO credit for $start and $ceo");
+}
+$promotion = term('Leader','X',2020,2024);
+$promotion['appointed'] = 'January 2020';
+$promotion['ceo_appointed'] = 'May 2021';
+$simultaneous = $promotion;
+$simultaneous['ceo_appointed'] = 'January 2020';
+$simultaneous['name'] = $simultaneous['person_id'] = 'Peer';
+$trial = boardGraph([$promotion,$promotion,$simultaneous,term('Leader','Y',2020,2024)], []);
+$on = rankBoards($trial, boardWeights(['w'=>['X'=>3]],$trial['companies']));
+$off = rankBoards($trial, boardWeights(['w'=>['X'=>3],'ceo'=>0],$trial['companies']));
+verifyRank(abs($on['Leader']['points']-$off['Leader']['points']-1.5)<1e-9
+    && $on['Leader']['years'][2021]['X']>$off['Leader']['years'][2021]['X']
+    && $on['Leader']['years'][2022]===$off['Leader']['years'][2022]
+    && $on['Leader']['years'][2021]['Y']===$off['Leader']['years'][2021]['Y']
+    && !$on['Peer']['awards'] && $on['Leader']['mass']>$off['Leader']['mass'],
+    'A single issuer-weighted CEO bonus changes PageRank without duplicating years or crediting another company');
+verifyRank(array_keys(array_filter($results,static fn($row)=>$row['awards']))===['804f09688e2eb3b2']
+    && $results['804f09688e2eb3b2']['awards']===['MGL'=>0.5], 'Only the documented Group CEO transition earns a star');
