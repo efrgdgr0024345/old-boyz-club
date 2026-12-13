@@ -8,6 +8,10 @@ A verified director-to-CEO transition contributes to the PageRank calculation. E
 
 [![Board network with adjustable weights](board-network.png)](RANKING.md)
 
+Open **How PageRank works** from the directory or network, or visit `loader.php?method=1`. The diagram uses the selected profile and applied weights. Choose any of its three highlighted peers to trace the next set of contributions. Compare the 1998 formula with our calculations, then switch between the PageRank report and Google search-engine paper in the embedded viewer. The browser loads the PDFs directly from the University of Pennsylvania and Stanford. Use **Open PDF** if your device does not display embedded PDFs.
+
+[View the methodology page layout](methodology.png)
+
 The first two cards cover **BlueScope Steel** (steelmaking) and **Computershare** (share registry services). Flip a card to check the company record, original document, retrieval time and hash.
 
 ![Board cards for two Australian companies](board-cards.png)

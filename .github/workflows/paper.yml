@@ -1,5 +1,9 @@
 name: Paper availability
-on: [workflow_dispatch, push]
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feature/board-profile-loader]
+    paths: [public/index.php, .github/workflows/paper.yml]
 permissions:
   contents: read
 jobs:
@@ -21,10 +25,10 @@ jobs:
                   t=browser.new_page()
                   results=[]
                   t.on('response',lambda r: results.append((r.status,r.headers.get('content-type',''))) if '.pdf' in r.url else None)
-                  t.on('console',lambda m: print('::notice::',m.text[:160]) if m.type=='error' else None)
                   t.goto('http://127.0.0.1:8900/?method=1&paper='+name)
                   t.locator('iframe').scroll_into_view_if_needed()
                   t.wait_for_timeout(2500)
-                  print('::notice::',name,results,[f.url[:90] for f in t.frames])
+                  print(name, results)
+                  assert any(f.url.startswith('chrome-extension://') for f in t.frames)
                   assert any(s==200 and mime.startswith('application/pdf') for s,mime in results)
           PY

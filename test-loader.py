@@ -101,6 +101,11 @@ with tempfile.TemporaryDirectory() as tmp:
             assert result['event'] == ('complete' if valid else 'error'), result
             assert loader.read_bytes() == (updated if valid else old)
             assert 'BlueScope Steel' in request() and 'Mike Henry' in request('?archive=1')
+            method = request('?method=1&person=michelle-hinchliffe&flow=85&w%5BBHP%5D=3')
+            assert 'Michelle Hinchliffe' in method and 'd = 85%' in method and 'BHP 3×' in method
+            assert 'PR(A)' in method and '16.50 /' in method and 'pagerank.pdf#view=FitH' in method
+            assert 'Brin98Anatomy.pdf#view=FitH' in request('?method=1&paper=anatomy')
+            assert 'example.com' not in request('?method=1&paper=https://example.com')
             network = request('?network=1&person=michelle-hinchliffe')
             assert '3 calendar years · 3 boards · 21 fellow directors' in network
             assert 'Michelle Hinchliffe' in network and 'Stefanie Wilkinson' not in network

@@ -415,7 +415,7 @@ dd{margin:2px 0 0;font-size:14px;color:#455e62}
 .note{border-left:3px solid #527f74;padding-left:15px;font-size:15px}
 .tabs{margin:20px 0 14px;gap:7px}.reader .bar{padding:22px}.reader h3{max-width:65ch;font:normal 23px Georgia}
 .reader p{font-size:14px;margin-top:6px}.reader .guide{margin:0;padding:0 22px 18px}iframe{display:block;border:0;width:100%;height:85vh;min-height:460px;background:#e3ebe6}
-.reader:target iframe{height:92vh}.help{margin-top:12px;font-size:14px}
+.help{margin-top:12px;font-size:14px}
 @media(max-width:850px){.fig,.formulas{grid-template-columns:minmax(0,1fr)}.map{padding:20px}.mesh{max-width:550px;width:100%;align-self:center}}
 @media(max-width:540px){main,header{padding-inline:14px}section{margin:24px 0}.map,.inputs,.formula,.reader .bar{padding:16px}.mesh{gap:5px}.mesh a{font-size:12px}.eq{font-size:18px}.tabs a{font-size:13px;padding:9px}.hub{width:112px;height:112px}}
 </style>
@@ -454,8 +454,13 @@ dd{margin:2px 0 0;font-size:14px;color:#455e62}
 </section>
 <section id="math">
 <h2>From service to a score</h2>
-<p class="lead">The first two steps define our board model. The third applies personalized PageRank. The last turns each share into a score out of 100. Percentages enter the equations as decimals.</p>
+<p class="lead">Compare the original equation with our five steps below. Percentages enter the equations as decimals.</p>
 <div class="formulas">
+<div class="formula wide">
+<small>Reference · 1998 Google paper, section 2.1.1</small><h3>How did a web page earn rank?</h3>
+<div class="eq"><span>PR(A) = (1 − d)</span> <span>+ d ∑<sub>T → A</sub> PR(T) / C(T)</span></div>
+<p>Each page <i>T</i> linking to page <i>A</i> divides its rank among its <i>C(T)</i> outgoing links. The paper gives each page the same starting term, 1 − <i>d</i>. In step 3 we use shares that sum to one and direct the restart term according to service. We also account for people without links.</p>
+</div>
 <div class="formula">
 <small>01 · Starting share</small><h3>What service has been recorded?</h3>
 <div class="eq"><span>S<sub>i</sub> = ∑<sub>b,y</sub> w<sub>b</sub></span> <span>(1 + t min(k<sub>iby</sub>, 9) + c I<sub>iby</sub>)</span><br>
@@ -466,8 +471,8 @@ dd{margin:2px 0 0;font-size:14px;color:#455e62}
 <div class="formula">
 <small>02 · Link strength</small><h3>Who shares each director’s score?</h3>
 <div class="eq"><span>L<sub>ji</sub> = 1 + r (m<sub>ji</sub> − 1)</span><br>
-<span>P<sub>ji</sub> = L<sub>ji</sub> / ∑<sub>k</sub> L<sub>jk</sub></span></div>
-<p>For each connected pair, <i>m</i> counts distinct companies where <i>j</i> and <i>i</i> appeared on the same roster. Divide link strength <i>L</i> by the sum over all colleagues of <i>j</i>. This gives the fraction <i>P</i> sent to <i>i</i>. Unconnected pairs and self-links have zero weight.</p>
+<span>P<sub>ji</sub> = L<sub>ji</sub> / ∑<sub>h</sub> L<sub>jh</sub></span></div>
+<p>For each connected pair, <i>m</i> counts distinct companies where <i>j</i> and <i>i</i> appeared on the same roster. Divide link strength <i>L</i> by the sum over all colleagues <i>h</i> of <i>j</i>. This gives the fraction <i>P</i> sent to <i>i</i>. Unconnected pairs and self-links have zero weight.</p>
 <p class="help">At this setting, one shared company gives <b>1</b> unit of link strength and two give <b><?=round(1+$weights['repeat']/100,4)?></b>.</p>
 </div>
 <div class="formula wide">
