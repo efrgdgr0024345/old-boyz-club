@@ -2,7 +2,18 @@
 
 Search 29 historical leadership profiles from the 2024 annual reports of BHP Group (10 directors and the group company secretary), Commonwealth Bank of Australia (9 directors) and Woolworths Group (9 directors). Appointment dates reflect the report wording and precision. Check the cited PDF page before relying on a result.
 
-## Browse
+## Install behind a PIN
+
+Upload **only loader.php** to a dedicated writable HTTPS directory. Restrict access during setup because the first visitor can claim the PIN. Use PHP 8.2–8.5 with curl, zip, mbstring, session, tokenizer and sodium. Allow outbound HTTPS to api.github.com and codeload.github.com, private temporary storage and a writable account directory outside the web root. For private repositories set OBC_GITHUB_TOKEN on the server with read access to contents and checks.
+
+1. Open loader.php, choose and confirm a 6–12 digit PIN, then sign in separately. Five failures block attempts in the current ten-minute window. Sessions last 30 minutes.
+2. Choose **Check GitHub**. The default channel is main. Before merge, set the server environment variable `OBC_RELEASE_REF=feature/board-profile-loader` to test this branch. Remove it after merge. GitHub Actions must be enabled and the board-directory check must pass for the selected commit.
+3. Review the commit and choose **Install this checked commit** within ten minutes. The installer verifies SHA-256 checksums, archives the previous loader and replaces loader.php when its checksum changes. Keep the hidden .obc-*.php markers and private .obc-* directory together when backing up. The PIN hash moves from temporary storage to private storage during the first GitHub check.
+4. Use **Updates** in the directory or open `loader.php?installer=1` to repeat the check. Use **Lock directory** to sign out.
+
+The hosted directory uses the release snapshot. Local imports stay in the development checkout. To publish reviewed changes, update snapshot.json, then regenerate and commit `php manifest.php > release-manifest.json` whenever the snapshot, public/index.php or loader.php changes. Run `python3 test-loader.py` for an isolated installation and self-update test with simulated GitHub responses.
+
+## Browse locally without a PIN
 
 With PHP 8.2 or later, run this from the project root and open the displayed address locally.
 

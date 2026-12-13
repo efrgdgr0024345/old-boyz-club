@@ -1,0 +1,11 @@
+{
+    "version": 2,
+    "files": {
+        "public/index.php": "e592301cc51c0e9cdf13b651a8fad2bb1e01370f9d669678ceb2adaa11d5c933",
+        "snapshot.json": "bd041d9699cf4aa48a14dbc33cd0b4a182d0f6a628fcf47ad3b0f59b3842948b"
+    },
+    "bootstrap": {
+        "path": "loader.php",
+        "sha256": "cd2ce8f7c2b12418e359427beab5a5cdcebca5b1a3e55b3eb07062e779885fe6"
+    }
+}

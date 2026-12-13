@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/data" "$tmp/public"
-cp loader.php reports.php "$tmp/"
+cp loader.php import.php reports.php "$tmp/"
 for code in bhp cba wow; do ln -s "$PWD/data/$code.pdf" "$tmp/data/$code.pdf"; done
 cd "$tmp"
 cat >curl <<'MOCK'

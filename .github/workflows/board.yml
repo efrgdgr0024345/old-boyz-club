@@ -1,0 +1,13 @@
+name: Board release
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  board-directory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for file in *.php public/*.php; do php -l "$file" || exit 1; done
+          php manifest.php | diff release-manifest.json -
+          python3 test-loader.py

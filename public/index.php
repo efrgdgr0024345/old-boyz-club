@@ -15,10 +15,10 @@ function e(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUB
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Old Boyz Club · Board directory</title>
-<style>
+<style<?=isset($styleNonce) ? ' nonce="'.e($styleNonce).'"' : ''?>>
 *{box-sizing:border-box}body{margin:0;background:#f6f4ec;color:#152e29;font:16px/1.5 system-ui}
 main,header div{max-width:1160px;margin:auto;padding:24px}header{background:#12382f;color:#fff}
-header div,form,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+header a{color:white}header div,form,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
 small,header b{font:600 12px monospace;letter-spacing:1px;text-transform:uppercase}
 h1,h2{font:normal clamp(42px,6vw,76px)/1.1 Georgia;margin:24px 0 12px;letter-spacing:-.04em}
 h2{font-size:31px;margin-top:16px}input,select,button{font:inherit;padding:12px;border:1px solid #869991;border-radius:5px;max-width:100%}
@@ -28,7 +28,11 @@ article{padding:24px;background:white;border-top:3px solid #28725d;display:flex;
 article small,a{color:#206450}article p{margin:0 0 16px}details{margin:0 0 18px;font-size:15px}summary{cursor:pointer}
 footer{margin-top:auto;border-top:1px solid #ddd;padding-top:14px;font-size:14px}a{overflow-wrap:anywhere}
 </style>
-<header><div><b>Old Boyz Club</b><small>Australia &nbsp; / &nbsp; FY 2024</small></div></header>
+<header><div><b>Old Boyz Club</b><small>Australia &nbsp; / &nbsp; FY 2024</small>
+<?php if (defined('OBC_DIRECTORY')): ?>
+<a href="?installer=1">Updates</a><a href="?pin=manage">Lock directory</a>
+<?php endif ?>
+</div></header>
 <main>
 <h1>Board directory</h1>
 Historical appointments from three annual reports. Roles may have changed since publication.
@@ -36,7 +40,7 @@ Historical appointments from three annual reports. Roles may have changed since 
 <input name="q" value="<?=e($q)?>" aria-label="Search profiles" placeholder="Search by name, company or role">
 <select name="company" aria-label="Company"><option value="">All companies</option>
 <?php foreach ($companies as $c): ?><option <?=$c === $company ? 'selected' : ''?>><?=e($c)?></option><?php endforeach ?>
-</select><button>Search</button><a href="./">Reset</a>
+</select><button>Search</button><a href="?">Reset</a>
 </form>
 <small><?=count($visible)?> of <?=count($profiles)?> profiles</small>
 <section>

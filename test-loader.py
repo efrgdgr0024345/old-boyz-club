@@ -1,0 +1,112 @@
+"""Exercise a single-file deployment against local GitHub responses."""
+import base64
+import hashlib
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    web = root / 'web'
+    web.mkdir()
+    # Substitute only transport and hosting account discovery in the test copy.
+    code = Path('loader.php').read_text()
+    code = code.replace('ObcInstaller::autoStorage($_SERVER, __FILE__)', 'ObcInstaller::autoStorage($_SERVER, __FILE__, dirname(__DIR__))')
+    code = code.replace('for ($redirect = 0;', """
+        $file = match (true) {
+            str_contains($url, '/check-runs') => 'checks',
+            str_contains($url, '/contents/') => 'contents',
+            str_contains($url, '/zipball/') => 'archive',
+            default => 'commit'
+        };
+        return file_get_contents(dirname(__DIR__).'/'.$file);
+        for ($redirect = 0;""")
+    assert "return file_get_contents(dirname(__DIR__)" in code
+    loader = web / 'loader.php'
+    loader.write_text(code)
+    sha = 'a' * 40
+
+    def fixture(updated, valid=True):
+        files = {name: Path(name).read_bytes() for name in ['public/index.php', 'snapshot.json']}
+        digest = lambda data: hashlib.sha256(data).hexdigest()
+        manifest = dict(version=2, files={k: digest(v) for k, v in files.items()},
+                        bootstrap=dict(path='loader.php', sha256=digest(updated)))
+        raw = json.dumps(manifest).encode()
+        (root / 'commit').write_text(json.dumps(dict(sha=sha)))
+        (root / 'checks').write_text(json.dumps(dict(check_runs=[dict(
+            name='board-directory', head_sha=sha, status='completed', conclusion='success',
+            app=dict(slug='github-actions'))])))
+        (root / 'contents').write_text(json.dumps(dict(content=base64.b64encode(raw).decode())))
+        with zipfile.ZipFile(root / 'archive', 'w') as archive:
+            files['loader.php'] = updated if valid else b'corrupt'
+            files['release-manifest.json'] = raw
+            for name, data in files.items():
+                archive.writestr('efrgdgr0024345-old-boyz-club-'+sha[:7]+'/'+name, data)
+
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        host = '127.0.0.1:%d' % sock.getsockname()[1]
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def request(query='', status=200, **fields):
+        data = urllib.parse.urlencode(fields).encode() if fields else None
+        try:
+            response = opener.open('http://'+host+'/loader.php'+query, data, timeout=10)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        body = response.read().decode()
+        assert response.code == status, (response.code, re.sub('<[^>]+>', '', body)[-900:])
+        return body
+
+    def token(body, name='pin_csrf'):
+        return re.search('name="'+name+'" value="([a-f0-9]+)"', body)[1]
+
+    server = subprocess.Popen(['php', '-d', 'sys_temp_dir='+tmp, '-S', host, '-t', str(web)],
+                              env={**os.environ, 'OBC_LOCAL_DEV':'1'},
+                              stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            try:
+                page = request()
+                break
+            except urllib.error.URLError:
+                time.sleep(.03)
+        assert 'Set your PIN' in page
+        pin = '012345'
+        page = request(pin_action='setup', pin_csrf=token(page), pin=pin, pin_confirm=pin)
+        assert 'PIN saved' in page and 'Enter your PIN' in request()
+        page = request(pin_action='login', pin_csrf=token(request()), pin='111111', status=401)
+        assert 'Incorrect PIN' in page
+        page = request(pin_action='login', pin_csrf=token(page), pin=pin)
+        assert 'Check GitHub' in page
+        for number, valid in [(1, True), (2, False), (2, True)]:
+            sha = str(number)*40
+            updated = (code+'\n// version '+str(number)+'\n').encode()
+            fixture(updated, valid)
+            old = loader.read_bytes()
+            page = request('?installer=1', action='check', csrf=token(page, 'csrf'))
+            assert sha in page
+            events = request('?installer=1&stream=1', action='install', sha=sha, csrf=token(page, 'csrf'))
+            result = json.loads(events.splitlines()[-1])
+            assert result['event'] == ('complete' if valid else 'error'), result
+            assert loader.read_bytes() == (updated if valid else old)
+            assert 'Mike Henry' in request()
+            page = request('?installer=1')
+        assert 'up to date' in request('?installer=1', action='check', csrf=token(page, 'csrf'))
+        request(pin_action='logout', pin_csrf=token(request('?pin=manage')))
+        assert 'Enter your PIN' in request()
+        assert 'Mike Henry' in request(pin_action='login', pin_csrf=token(request()), pin=pin)
+        print('PASS PIN, installation, corrupt loader rejection, self-update, current release and re-login')
+    finally:
+        server.terminate()
+        server.wait()
