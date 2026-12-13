@@ -1,5 +1,96 @@
 <?php
 declare(strict_types=1);
+
+const BOARDS = [
+    'BEN' => 'https://www.bendigobank.com.au/about-us/leadership/',
+    'BOQ' => 'https://www.boq.com.au/about-us/board-of-directors',
+];
+
+function issuerApi(string $ticker): string {
+    return "https://asx.api.markitdigital.com/asx-research/1.0/companies/$ticker/header";
+}
+
+function documentBody(string $url): string {
+    $body = '';
+    $client = curl_init($url);
+    curl_setopt_array($client, [
+        CURLOPT_USERAGENT => 'OldBoyzClub/1.0 (+https://github.com/efrgdgr0024345/old-boyz-club)',
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_ENCODING => '', CURLOPT_WRITEFUNCTION => static function ($handle, $chunk) use (&$body) {
+            if (strlen($body) + strlen($chunk) > 5000000) return 0;
+            $body .= $chunk;
+            return strlen($chunk);
+        },
+    ]);
+    if (!curl_exec($client) || curl_getinfo($client, CURLINFO_RESPONSE_CODE) !== 200) {
+        throw new RuntimeException('Source unavailable at '.parse_url($url, PHP_URL_HOST));
+    }
+    return $body;
+}
+
+function directors(string $ticker, string $html): array {
+    $doc = new DOMDocument();
+    $doc->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+    $xpath = new DOMXPath($doc);
+    $rows = [];
+    $name = null;
+    $end = false;
+    $clean = static fn($text) => trim(preg_replace('/\s+/u', ' ', $text));
+    foreach ($xpath->query('//h1|//h2|//h4|//h5') as $node) {
+        $label = $clean($node->textContent);
+        if ($node->tagName === 'h2' && str_contains($label, $ticker === 'BEN' ? 'Board Committee Composition' : 'Useful links')) {
+            $end = true;
+            break;
+        }
+        if ($ticker === 'BEN' && $node->tagName === 'h5') {
+            $name = $label;
+            $detail = $clean($xpath->evaluate('string(following::text()[normalize-space()][1])', $node));
+            if (!preg_match('/^(.{0,35}?(?:Chair(?:man|person)?|Director)(?:, (?:Non-)?Independent)?)/i', $detail, $matches)) {
+                throw new RuntimeException("Unexpected BEN role for $name");
+            }
+            $role = $matches[1];
+        } elseif ($ticker === 'BOQ' && $node->tagName === 'h4') {
+            if ($name !== null) throw new RuntimeException('Missing BOQ role');
+            $name = $label;
+            continue;
+        } elseif ($ticker === 'BOQ' && $node->tagName === 'h5' && $name !== null) {
+            $role = $label;
+        } else continue;
+        if (!$name || isset($rows[$name]) || !preg_match('/chair|director/i', $role)) {
+            throw new RuntimeException("Invalid $ticker entry");
+        }
+        $rows[$name] = $role;
+        $name = null;
+    }
+    if (!$end || $name !== null || count($rows) < 5 || count($rows) > 20 ||
+        !preg_grep('/chair/i', $rows) || !preg_grep('/managing director/i', $rows)) {
+        throw new RuntimeException("Incomplete $ticker board");
+    }
+    return $rows;
+}
+
+function collectBoards(): array {
+    $boards = [];
+    foreach (BOARDS as $symbol => $url) {
+        if ($boards) sleep(1);
+        $issuer = json_decode(documentBody(issuerApi($symbol)), true, 32, JSON_THROW_ON_ERROR)['data'];
+        if (($issuer['symbol'] ?? '') !== $symbol || empty($issuer['displayName'])) {
+            throw new RuntimeException('Issuer lookup failed');
+        }
+        sleep(1);
+        $html = documentBody($url);
+        $boards[$symbol] = [
+            'company' => $issuer['displayName'], 'directors' => directors($symbol, $html),
+            'checked' => gmdate('c'), 'sha256' => hash('sha256', $html),
+        ];
+    }
+    return $boards;
+}
+
+if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--boards') {
+    echo json_encode(collectBoards(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+    return;
+}
 $path = __DIR__.'/profiles.json';
 $profiles = json_decode(file_get_contents(is_file($path) ? $path : __DIR__.'/../snapshot.json'), true, 512, JSON_THROW_ON_ERROR);
 $companies = array_unique(array_column($profiles, 'company'));
