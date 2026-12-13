@@ -149,6 +149,27 @@ with tempfile.TemporaryDirectory() as tmp:
                 hashlib.sha256(b'BHP Group\0Ken MacKenzie').hexdigest()[:16])
             page = request('?installer=1')
         assert 'up to date' in request('?installer=1', action='check', csrf=token(page, 'csrf'))
+        docpage = request('?documents=1')
+        assert 'Download &amp; process boards' in docpage
+        request('?documents=1',report='bhp',refresh='bad',status=403)
+        request('?documents=1',report='../not-a-report',refresh=token(docpage,'refresh'),status=422)
+        for query in ['', '?stats=1','?method=1','?archive=1','?network=1','?documents=1']:
+            nav = request(query).split('<nav aria-label="Main">')[1].split('</nav>')[0]
+            assert nav.count('aria-current="page"')==1
+            assert re.findall('>([^<]+)</a>',nav)==['Board cards','Board network','Documents','2024 archive','Stats','How PageRank works']
+        if os.getenv('OBC_TEST_REPORTS')=='1':
+            assert 'PDF processing is unavailable' not in docpage
+            for report in ('bhp','cba','wow'):
+                job = dict(refresh=token(docpage,'refresh'),report=report)
+                result = list(map(json.loads,request('?documents=1&progress=1',**job).splitlines()))
+                pages = {'bhp':'102–104','cba':'47–48','wow':'38–39'}
+                assert any(pages[report] in event.get('label','') for event in result)
+                print(result[-1])
+                assert result[-1]['ok'] and set(e['step'] for e in result[:-1])==set(range(1,6))
+                assert 'Reused' in request('?documents=1&progress=1',**job)
+                assert not list(root.glob('.obc-*/pdf-*'))
+            assert request('?archive=1').count('<summary>Experience')==29
+            assert request('?documents=1').count('View extracts')==3
         request(refresh='invalid', status=403)
         if os.getenv('OBC_TEST_SOURCES') == '1':
             stream = request('?progress=1',refresh=token(request(), 'refresh'))

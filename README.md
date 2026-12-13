@@ -2,6 +2,10 @@
 
 **[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md)
 
+Open **[Documents](documents.png)** at `loader.php?documents=1` to refresh the live boards or process a supported 2024 report. The initial data comes from the bundled `snapshot.json`. Each report action downloads one pinned PDF to private temporary storage, verifies it, checks the extracted records against the release and saves profile excerpts for the archive. Previously processed documents are reused. Macquarie is a manually reviewed sample.
+
+The optional web PDF importer needs outbound HTTPS to raw.githubusercontent.com, PHP cURL and proc_open, and Poppler pdftotext at /usr/bin/pdftotext or /usr/local/bin/pdftotext. Hosts without Poppler can still use the snapshot and HTML importer.
+
 Open **[Stats & sources](stats.png)** at `loader.php?stats=1` for coverage, storage, last refresh activity, original document links and provider versus application limits. [Storage options and proposed database design](STORAGE.md).
 
 ### Appointment demographics
@@ -37,9 +41,9 @@ Upload **only loader.php** to a dedicated writable HTTPS directory. Restrict acc
 1. Open loader.php, choose and confirm a 6–12 digit PIN, then sign in separately. Five failures block attempts in the current ten-minute window. Sessions last 30 minutes.
 2. Choose **Check GitHub**. The default channel is main. GitHub Actions must be enabled and the board-directory check must pass for the selected commit.
 3. Review the commit and choose **Install this checked commit** within ten minutes. The installer verifies SHA-256 checksums, archives the previous loader and replaces loader.php when its checksum changes. Keep the hidden .obc-*.php markers and private .obc-* directory together when backing up. The PIN hash moves from temporary storage to private storage during the first GitHub check.
-4. Use **Updates** in the directory or open `loader.php?installer=1` to repeat the check. Use **Lock directory** to sign out.
+4. Use **Updates** in the directory or open `loader.php?installer=1` to repeat the check. Use **Lock** to reach the sign-out screen.
 
-The hosted directory starts from the release snapshot and prefers newer saved boards. Local imports stay in the development checkout. To publish reviewed changes, update snapshot.json, then regenerate and commit `php manifest.php > release-manifest.json` whenever the snapshot, public/index.php or loader.php changes. Run `python3 test-loader.py` for an isolated installation and self-update test with simulated GitHub responses.
+The hosted directory starts from the release snapshot and prefers newer saved boards. Local imports stay in the development checkout. The shared page header, navigation, design rules and progress UI live in `src/layout.php`. Edit `src/directory.php` for page content, `src/documents.php` for hosted processing and `reports.php` for shared PDF parsers. Keep only public/ web-accessible in development. The standalone release bundles those sources to stay compatible with existing loaders. Run `php build.php` then `php manifest.php > release-manifest.json` and commit both generated files alongside source changes. Regenerate the manifest after any loader or snapshot change. Run `python3 test-loader.py` for an isolated installation and self-update test with simulated GitHub responses.
 
 ## Browse locally without a PIN
 

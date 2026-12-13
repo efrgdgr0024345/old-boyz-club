@@ -9,6 +9,8 @@ jobs:
       - uses: actions/checkout@v6
       - run: |
           for file in *.php public/*.php; do php -l "$file" || exit 1; done
+          php build.php
+          git diff --exit-code -- public/index.php
           php manifest.php | diff release-manifest.json -
           php test-network.php
           php test-cache.php

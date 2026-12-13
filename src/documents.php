@@ -1,0 +1,131 @@
+<?php
+declare(strict_types=1);
+
+function pdfReader(): ?string {
+    if (!function_exists('is_executable') || !function_exists('proc_open') || !function_exists('proc_close')) return null;
+    foreach (['/usr/bin/pdftotext','/usr/local/bin/pdftotext'] as $binary) {
+        if (@is_executable($binary)) return $binary;
+    }
+    return null;
+}
+
+function savedReport(string $home,string $code): ?array {
+    $path = $home.'/report-'.$code.'.json';
+    if (!is_file($path)) return null;
+    $data = ObcInstaller::readJson($path);
+    if (($data['hash'] ?? '')!==REPORTS[$code][4] || ($data['version'] ?? '')!==REPORT_VERSION ||
+        !is_array($data['rows'] ?? null) || count($data['rows'])!==REPORTS[$code][3] ||
+        ($data['digest'] ?? '')!==hash('sha256',json_encode($data['rows'],JSON_THROW_ON_ERROR))) return null;
+    return $data;
+}
+
+function downloadReport(string $code,string $file,callable $progress): void {
+    $out = fopen($file,'xb');
+    if (!$out) throw new RuntimeException('Cannot create temporary file');
+    try {
+        $curl = curl_init(MIRROR.$code.'_2024.pdf');
+        $size = $reported = 0;
+        curl_setopt_array($curl,[
+            CURLOPT_USERAGENT=>'OldBoyzClub/1.0', CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+            CURLOPT_CONNECTTIMEOUT=>10, CURLOPT_TIMEOUT=>90, CURLOPT_FOLLOWLOCATION=>false,
+            CURLOPT_WRITEFUNCTION=>static function ($curl,$chunk) use ($out,&$size,&$reported,$progress) {
+                $size += strlen($chunk);
+                if ($size>80000000) return 0;
+                if ($size-$reported>=2000000) {
+                    $reported=$size;
+                    $progress(1,'Download',floor($size/1000000).' MB received');
+                }
+                return fwrite($out,$chunk);
+            }
+        ]);
+        $ok = curl_exec($curl);
+        $status = curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
+        if (!$ok || $status!==200) throw new RuntimeException('Report transfer failed',$status);
+    } finally { fclose($out); }
+}
+
+function processReport(string $home,string $code,array $snapshot,callable $progress): string {
+    [$company,$first,$last,$expected,$hash] = REPORTS[$code];
+    $lock = fopen($home.'/reports.lock','c+');
+    if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Another PDF is being processed. Try again shortly.');
+    $file = $home.'/pdf-'.bin2hex(random_bytes(12));
+    try {
+        if (savedReport($home,$code)) return "$company · Reused $expected verified profiles without downloading or parsing.";
+        $binary = pdfReader();
+        if (!$binary) throw new RuntimeException('PDF processing requires Poppler pdftotext and PHP proc_open on this host.');
+        $progress(1,$company,'Downloading 2024 report');
+        sleep(1);
+        downloadReport($code,$file,$progress);
+        $progress(1,$company,number_format(filesize($file)/1000000,1).' MB downloaded');
+        $progress(2,'Verify PDF','Checking SHA-256 against the pinned report');
+        if (hash_file('sha256',$file)!==$hash) throw new RuntimeException('Report checksum changed. Import stopped.');
+        $progress(3,'Extract profiles',"Reading PDF pages {$first}–{$last}");
+        $rows = profiles($code,$file,$file.'.txt',$binary);
+        $progress(4,'Compare records','Checking names, roles, dates and page references');
+        $matches = [];
+        foreach ($snapshot as $record) {
+            if ($record['company']===$company && empty($record['ticker'])) $matches[$record['name']]=$record;
+        }
+        foreach ($rows as $row) {
+            foreach (['role','appointed','page','source'] as $field) {
+                if (($matches[$row['name']][$field] ?? null)!==$row[$field]) throw new RuntimeException('Report differs from the reviewed snapshot.');
+            }
+        }
+        $progress(5,'Save results',"Saving $expected profiles in private storage");
+        ObcInstaller::jsonFile($home.'/report-'.$code.'.json',compact('rows','hash')+[
+            'version'=>REPORT_VERSION,'checked'=>time(),'digest'=>hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR))
+        ]);
+        return "$company · $expected profiles verified. Experience excerpts are available in the 2024 archive.";
+    } finally {
+        foreach ([$file,$file.'.txt'] as $path) if (is_file($path)) unlink($path);
+        fclose($lock);
+    }
+}
+
+function documentPage(bool $hosted,?string $home,array $boards,bool $saved,string $nonce,?string $token,string $notice,array $steps): void {
+    pageStart('Documents',$nonce);
+?>
+.doc-lead{max-width:78ch;color:var(--muted);margin:10px 0 26px}
+.doc-panel{padding:24px;background:white;border:1px solid var(--line);border-radius:var(--radius);margin-bottom:20px}
+.doc-panel h2{margin:0 0 6px}.doc-panel p{margin:6px 0 14px;color:var(--muted)}
+.doc-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.doc-row:last-child{padding-bottom:0}.doc-row div{flex:1 1 280px}.doc-row span{display:block;font-size:14px;color:var(--muted);margin-top:5px}
+.doc-row a,.doc-panel a{font-size:14px}.doc-row form{margin:0}
+.doc-tag{font:600 12px monospace;letter-spacing:1px;color:#216558;text-transform:uppercase;margin-bottom:8px}
+@media(max-width:650px){.doc-panel{padding:16px}.doc-row{gap:8px}}
+<?php pageNav('documents'); ?>
+<main>
+<h1>Documents</h1>
+<p class="doc-lead">The initial board lists and historical records come from snapshot.json, included in the release. Your host saves refreshed boards, report extracts and appointment reviews separately in private JSON files. <a href="?stats=1#limits">Storage and API limits →</a></p>
+<?php if ($hosted) activityPanel($nonce,$notice,$steps); ?>
+<section class="doc-panel">
+<div class="doc-tag">Company websites · <?=$saved?'Host copy':'Release snapshot'?></div>
+<h2>Board lists</h2>
+<p>Check both companies with ASX, then extract directors from their websites. Fresh results are reused. Both lists update together.</p>
+<?php foreach ($boards as $ticker=>$board): ?>
+<div class="doc-row"><div><b><?=e($board['company'])?></b><span><?=count($board['directors'])?> directors · Checked <?=gmdate('j M Y H:i',strtotime($board['checked']))?> UTC</span></div>
+<a href="<?=e(BOARDS[$ticker])?>" target="_blank" rel="noreferrer">Company page ↗</a></div>
+<?php endforeach ?>
+<div class="doc-row"><a href="?">View board cards →</a>
+<?php if ($hosted): refreshButton($token,'Download & process boards'); else: ?>
+<span>Sign in through loader.php to run imports.</span>
+<?php endif ?></div></section>
+<section class="doc-panel">
+<div class="doc-tag">Historical records · 2024</div>
+<h2>Annual reports</h2>
+<p>Choose a report to download temporarily, verify its SHA-256 and extract selected pages. Matching profiles gain experience excerpts in the archive. This preserves the reviewed network and deletes the temporary PDF and text.</p>
+<?php if ($hosted && !pdfReader()): ?><p role="alert">PDF processing is unavailable here. The host needs Poppler pdftotext and PHP proc_open. Board refreshes and source links remain available.</p><?php endif ?>
+<?php foreach (REPORTS as $code=>[$company,$first,$last,$expected]):
+    $data = $hosted ? savedReport($home,$code) : null; ?>
+<div class="doc-row"><div><b><?=e($company)?></b><span>Pages <?=$first?>–<?=$last?> · <?=$expected?> profiles · <?=$data?'Processed on host '.gmdate('j M Y H:i',$data['checked']).' UTC':'Release snapshot'?></span></div>
+<a href="<?=e(MIRROR.$code.'_2024.pdf')?>" target="_blank" rel="noreferrer">Source PDF ↗</a>
+<?php if ($data): ?><a href="?archive=1&amp;company=<?=rawurlencode($company)?>">View extracts →</a>
+<?php elseif ($hosted && pdfReader()): ?>
+<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button>Download &amp; process</button></form>
+<?php endif ?></div>
+<?php endforeach ?>
+<div class="doc-row"><div><b>Macquarie Bank / Group</b><span>Manually reviewed sample · No automated parser</span></div>
+<a href="<?=e(MIRROR.'mqg_2024.pdf')?>" target="_blank" rel="noreferrer">Source PDF ↗</a></div>
+</section></main></html>
+<?php
+}

@@ -47,10 +47,10 @@ function extractBoard(string $code, string $text): array {
     return $people;
 }
 
-function profiles(string $code, string $pdf, string $textFile): array {
+function profiles(string $code, string $pdf, string $textFile, string $binary = 'pdftotext'): array {
     [$company, $first, $last, $expected, $hash] = REPORTS[$code];
     if (hash_file('sha256', $pdf) !== $hash) throw new RuntimeException("Unexpected PDF for $code");
-    $proc = proc_open(['pdftotext', '-raw', '-f', (string)$first, '-l', (string)$last, $pdf, $textFile], [], $pipes);
+    $proc = proc_open([$binary, '-raw', '-f', (string)$first, '-l', (string)$last, $pdf, $textFile], [], $pipes);
     if (proc_close($proc) !== 0) throw new RuntimeException("Cannot extract $code");
     $result = [];
     foreach (explode("\f", file_get_contents($textFile)) as $offset => $text) {
