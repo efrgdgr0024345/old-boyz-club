@@ -1,0 +1,292 @@
+[
+    {
+        "company": "BHP Group",
+        "name": "Ken MacKenzie",
+        "role": "Independent Non-executive Director",
+        "appointed": "September 2016",
+        "detail": "Chair since 1 September 2017",
+        "page": 102,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=102"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Mike Henry",
+        "role": "Non-independent Director",
+        "appointed": "January 2020",
+        "detail": "Chief Executive Officer since 1 January 2020",
+        "page": 102,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=102"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Xiaoqun Clever-Steg",
+        "role": "Independent Non-executive Director",
+        "appointed": "October 2020",
+        "detail": "",
+        "page": 102,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=102"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Gary Goldberg",
+        "role": "Independent Non-executive Director",
+        "appointed": "February 2020",
+        "detail": "Senior Independent Director since 21 December 2020",
+        "page": 103,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=103"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Michelle Hinchliffe",
+        "role": "Independent Non-executive Director",
+        "appointed": "March 2022",
+        "detail": "",
+        "page": 103,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=103"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Don Lindsay",
+        "role": "Independent Non-executive Director",
+        "appointed": "May 2024",
+        "detail": "",
+        "page": 103,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=103"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Ross McEwan",
+        "role": "Independent Non-executive Director",
+        "appointed": "April 2024",
+        "detail": "",
+        "page": 103,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=103"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Christine O’Reilly",
+        "role": "Independent Non-executive Director",
+        "appointed": "October 2020",
+        "detail": "",
+        "page": 104,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=104"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Catherine Tanna",
+        "role": "Independent Non-executive Director",
+        "appointed": "April 2022",
+        "detail": "",
+        "page": 104,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=104"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Dion Weisler",
+        "role": "Independent Non-executive Director",
+        "appointed": "June 2020",
+        "detail": "",
+        "page": 104,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=104"
+    },
+    {
+        "company": "BHP Group",
+        "name": "Stefanie Wilkinson",
+        "role": "Group Company Secretary",
+        "appointed": "March 2021",
+        "detail": "",
+        "page": 104,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/bhp_2024.pdf#page=104"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Matt Comyn",
+        "role": "Managing Director and Chief Executive Officer",
+        "appointed": "9 April 2018",
+        "detail": "",
+        "page": 47,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Paul O’Malley",
+        "role": "Chair and Independent Non-Executive Director",
+        "appointed": "1 January 2019",
+        "detail": "Chair from 10 August 2022",
+        "page": 47,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Lyn Cobley",
+        "role": "Independent Non-Executive Director",
+        "appointed": "1 October 2022",
+        "detail": "",
+        "page": 47,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Julie Galbo",
+        "role": "Independent Non-Executive Director",
+        "appointed": "1 September 2021",
+        "detail": "",
+        "page": 47,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Peter Harmer",
+        "role": "Independent Non-Executive Director",
+        "appointed": "1 March 2021",
+        "detail": "",
+        "page": 47,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=47"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Simon Moutter",
+        "role": "Independent Non-Executive Director",
+        "appointed": "1 September 2020",
+        "detail": "",
+        "page": 48,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=48"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Mary Padbury",
+        "role": "Independent Non-Executive Director",
+        "appointed": "14 June 2016",
+        "detail": "",
+        "page": 48,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=48"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Anne Templeman-Jones",
+        "role": "Independent Non-Executive Director",
+        "appointed": "5 March 2018",
+        "detail": "",
+        "page": 48,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=48"
+    },
+    {
+        "company": "Commonwealth Bank of Australia",
+        "name": "Rob Whitfield AM",
+        "role": "Independent Non-Executive Director",
+        "appointed": "4 September 2017",
+        "detail": "",
+        "page": 48,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/cba_2024.pdf#page=48"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Scott Perkins",
+        "role": "Independent Chair",
+        "appointed": "1 September 2014",
+        "detail": "Chair from 26 October 2022",
+        "page": 38,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=38"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Brad Banducci",
+        "role": "Managing Director And Chief Executive Officer",
+        "appointed": "26 February 2016",
+        "detail": "",
+        "page": 38,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=38"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Warwick Bray",
+        "role": "Independent Non-executive Director",
+        "appointed": "1 March 2023",
+        "detail": "",
+        "page": 38,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=38"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Maxine Brenner",
+        "role": "Independent Non-executive Director",
+        "appointed": "1 December 2020",
+        "detail": "",
+        "page": 38,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=38"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Jennifer Carr-Smith",
+        "role": "Independent Non-executive Director",
+        "appointed": "17 May 2019",
+        "detail": "",
+        "page": 38,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=38"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Philip Chronican",
+        "role": "Independent Non-executive Director",
+        "appointed": "1 October 2021",
+        "detail": "",
+        "page": 38,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=38"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Tracey Fellows",
+        "role": "Independent Non-executive Director",
+        "appointed": "1 March 2023",
+        "detail": "",
+        "page": 39,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=39"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Holly Kramer",
+        "role": "Independent Non-executive Director",
+        "appointed": "8 February 2016",
+        "detail": "",
+        "page": 39,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=39"
+    },
+    {
+        "company": "Woolworths Group",
+        "name": "Kathryn (Kathee) Tesija",
+        "role": "Independent Non-executive Director",
+        "appointed": "9 May 2016",
+        "detail": "",
+        "page": 39,
+        "year": 2024,
+        "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=39"
+    }
+]
