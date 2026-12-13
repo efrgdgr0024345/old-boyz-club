@@ -1,0 +1,12 @@
+name: Board sources
+on: push
+permissions:
+  contents: read
+jobs:
+  sources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python -m pip install beautifulsoup4 requests
+          python sources.py
