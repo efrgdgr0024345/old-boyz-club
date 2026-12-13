@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def request(query='', status=200, **fields):
         data = urllib.parse.urlencode(fields).encode() if fields else None
         try:
-            response = opener.open('http://'+host+'/loader.php'+query, data, timeout=10)
+            response = opener.open('http://'+host+'/loader.php'+query, data, timeout=60)
         except urllib.error.HTTPError as exc:
             response = exc
         body = response.read().decode()
@@ -100,12 +100,24 @@ with tempfile.TemporaryDirectory() as tmp:
             result = json.loads(events.splitlines()[-1])
             assert result['event'] == ('complete' if valid else 'error'), result
             assert loader.read_bytes() == (updated if valid else old)
-            assert 'Mike Henry' in request()
+            assert 'BlueScope Steel' in request() and 'Mike Henry' in request('?archive=1')
             page = request('?installer=1')
         assert 'up to date' in request('?installer=1', action='check', csrf=token(page, 'csrf'))
+        request(refresh='invalid', status=403)
+        if os.getenv('OBC_TEST_SOURCES') == '1':
+            page = request(refresh=token(request(), 'refresh'))
+            assert 'Both boards refreshed' in page
+            saved = list(root.glob('.obc-*/boards.json'))
+            assert len(saved) == 1
+            boards = json.loads(saved[0].read_text())
+            assert list(boards) == ['BSL', 'CPU']
+            for card in boards.values():
+                assert card['sha256'] in request()
+                print(card['company'], len(card['directors']))
+            assert 'once every five minutes' in request(refresh=token(page, 'refresh'))
         request(pin_action='logout', pin_csrf=token(request('?pin=manage')))
         assert 'Enter your PIN' in request()
-        assert 'Mike Henry' in request(pin_action='login', pin_csrf=token(request()), pin=pin)
+        assert 'Computershare' in request(pin_action='login', pin_csrf=token(request()), pin=pin)
         print('PASS PIN, installation, corrupt loader rejection, self-update, current release and re-login')
     finally:
         server.terminate()

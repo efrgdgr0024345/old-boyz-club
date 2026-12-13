@@ -95,15 +95,152 @@ if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--boards') {
     echo json_encode(collectBoards(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
     return;
 }
+
+function validBoards(array $cards): bool {
+    if (array_keys($cards) !== array_keys(BOARDS)) return false;
+    foreach ($cards as $card) {
+        if (empty($card['company']) || !is_array($card['directors'] ?? null) || count($card['directors']) < 4 ||
+            !strtotime($card['checked'] ?? '') || !preg_match('/^[0-9a-f]{64}$/D', $card['sha256'] ?? '')) return false;
+    }
+    return true;
+}
+
+function e(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+
+$snapshot = json_decode(file_get_contents(__DIR__.'/../snapshot.json'), true, 512, JSON_THROW_ON_ERROR);
+$boards = [];
+foreach ($snapshot as $item) {
+    if (isset($item['ticker'])) $boards[$item['ticker']] = $item['board'];
+}
+$hosted = defined('OBC_DIRECTORY');
+$notice = '';
+if ($hosted) {
+    $cache = $home.'/boards.json';
+    if (is_file($cache)) {
+        $cached = ObcInstaller::readJson($cache);
+        if (validBoards($cached) && min(array_column($cached,'checked')) > min(array_column($boards,'checked'))) {
+            $boards = $cached;
+        }
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (!is_string($_POST['refresh'] ?? null) || !hash_equals($pinAccess['csrf'], $_POST['refresh'])) {
+            http_response_code(403);
+            exit('Please reload the directory.');
+        }
+        $lock = fopen($home.'/refresh.lock', 'c+');
+        try {
+            if (!flock($lock, LOCK_EX | LOCK_NB) || time() - (int)stream_get_contents($lock) < 300) {
+                $notice = 'Refresh is limited to once every five minutes. Showing the last saved boards.';
+            } else {
+                rewind($lock);
+                fwrite($lock, (string)time());
+                fflush($lock);
+                $fresh = collectBoards();
+                if (!validBoards($fresh)) throw new RuntimeException('Incomplete boards');
+                ObcInstaller::jsonFile($cache, $fresh);
+                $boards = $fresh;
+                $notice = 'Both boards refreshed from company documents.';
+            }
+        } catch (Throwable $error) {
+            error_log('Board refresh failed: '.$error->getMessage());
+            $notice = 'The refresh could not be verified. Both saved boards are unchanged.';
+        } finally {
+            fclose($lock);
+        }
+    }
+}
+if (!isset($_GET['archive'])):
+?>
+<!doctype html>
+<html lang="en-AU">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board cards · Old Boyz Club</title>
+<style<?=isset($styleNonce) ? ' nonce="'.e($styleNonce).'"' : ''?>>
+*{box-sizing:border-box}body{margin:0;color:#192f35;background:#f6f5ef;font:16px/1.45 system-ui}
+header,main{max-width:1130px;margin:auto;padding:0 24px}
+header,nav,.intro,.foot,.row,.line,.actions{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+header{padding-block:21px;border-bottom:1px solid #cdd3ca}header b{font:700 21px Georgia;letter-spacing:-.7px}
+a{color:inherit;text-underline-offset:4px}nav,.actions,.foot,button,summary{font-size:14px}
+nav a{text-decoration:none}nav a:hover{text-decoration:underline}
+.intro{margin:40px 0 26px}h1,h2,p{margin:0}h1{font:normal clamp(40px,5vw,62px)/1.1 Georgia;letter-spacing:-2px}
+p{color:#546468;margin-top:9px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+article{background:white;box-shadow:0 5px 18px #14323109;border-radius:18px;border:1px solid #d6dad1;overflow:hidden;display:flex;flex-direction:column;--ink:#164d60;--accent:#adede9}
+article+article{--ink:#57364e;--accent:#ffcf98}
+.top{background:var(--ink);color:white;position:relative;overflow:hidden;padding:23px 26px}
+svg{position:absolute;right:0;bottom:0;color:var(--accent);width:38%;opacity:.55}
+small{font:600 12px ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px}
+.top small{color:var(--accent)}h2{font:normal 36px Georgia;letter-spacing:-1px;margin-top:20px;position:relative}
+.list{padding:8px 24px 14px;flex:1}.row{gap:2px 16px;min-height:50px;border-bottom:1px solid #edf0ed;padding:9px 0}
+.row:last-child{border:0}.row b{font-weight:560;font-size:15px}.row span{color:#53636a;font-size:13px}
+.row:first-child span{background:#ecf1e6;color:#315349;border-radius:6px;padding:3px 8px}
+.foot{margin:0 24px;padding:16px 0;border-top:1px solid #d6dad1;font-size:13px;color:#43565b}
+button,summary{border:1px solid #c5ccc6;background:white;color:#192f35;border-radius:9px;padding:10px 15px;cursor:pointer;font-weight:600}
+summary{display:inline-block}button:hover,summary:hover{background:#e6ece5}
+details{margin:0 24px 14px}details[open]~.list{display:none}details[open]{flex:1}
+details:not([open]){order:2}.foot{order:3}details[open] summary{margin-top:20px}
+details[open] .more,details:not([open]) .back{display:none}
+details p{margin:18px 0}code{overflow-wrap:anywhere;font-size:12px}
+main>p{margin-bottom:30px}aside{font-size:14px;margin:22px 0 50px;color:#53636a}
+@media(max-width:825px){.grid{grid-template-columns:1fr}.intro{margin:24px 0}header,main{padding-inline:14px}.row{min-height:48px}.top{padding:20px}h2{font-size:31px}.list{padding-inline:18px}}
+</style>
+<header><b>Old Boyz Club</b><nav><a href="?archive=1">2024 archive</a>
+<?php if ($hosted): ?><a href="?installer=1">Updates</a><a href="?pin=manage">Lock</a><?php endif ?>
+</nav></header>
+<main>
+<div class="intro"><div><h1>Board cards</h1><p>Australia &nbsp; / &nbsp; <?=count($boards)?> companies &nbsp; / &nbsp; <?=array_sum(array_map('count',array_column($boards,'directors')))?> board seats</p></div>
+<?php if ($hosted): ?><form method="post"><input type="hidden" name="refresh" value="<?=e($pinAccess['csrf'])?>"><button>↻ Refresh boards</button></form><?php endif ?>
+</div>
+<?php if ($notice): ?><p role="status"><?=e($notice)?></p><?php endif ?>
+<div class="grid">
+<?php foreach ($boards as $ticker => $board):
+    $steel = $ticker === 'BSL';
+    $checked = gmdate('j M Y', strtotime($board['checked']));
+?>
+<article>
+<div class="top">
+<svg viewBox="0 0 180 120" fill="none" stroke="currentColor" aria-hidden="true">
+<?php for ($i=0;$i<13;$i++): ?>
+<path transform="translate(<?=$i*5?> <?=$i*2?>)" d="<?=$steel ? 'M 0 115 L 60 20 L 130 115 M 30 68 H 95' : 'M 0 110 C 40 110 35 25 85 25 S 130 110 185 110'?>"/>
+<?php endfor ?>
+</svg>
+<small>ASX · <?=e($ticker)?> &nbsp; / &nbsp; <?=$steel?'Steel':'Share registry'?></small>
+<h2><?=$steel?'BlueScope Steel':'Computershare'?></h2>
+</div>
+<details>
+<summary><span class="more">↻ Flip to sources</span><span class="back">↻ Back to directors</span></summary>
+<p><strong><?=e($board['company'])?></strong></p>
+<p><a href="<?=e(issuerApi($ticker))?>">ASX company record ↗</a></p>
+<p><a href="<?=e(BOARDS[$ticker])?>">Official board document ↗</a></p>
+<p>Retrieved <?=e(gmdate('j M Y, H:i',strtotime($board['checked'])))?> UTC</p>
+<p>Document SHA-256<br><code><?=e($board['sha256'])?></code></p>
+</details>
+<div class="list">
+<?php foreach ($board['directors'] as $person => $role): ?>
+<div class="row"><b><?=e($person)?></b><span><?=e($role)?></span></div>
+<?php endforeach ?>
+</div>
+<div class="foot"><strong><?=count($board['directors'])?> directors</strong><a href="<?=e(BOARDS[$ticker])?>">Checked <?=e($checked)?> ↗</a></div>
+</article>
+<?php endforeach ?>
+</div>
+<aside>Each card shows the board listed by the company on the date shown. Membership may have changed since then.</aside>
+</main></html>
+<?php
+return;
+endif;
+unset($boards);
+
 $path = __DIR__.'/profiles.json';
 $profiles = json_decode(file_get_contents(is_file($path) ? $path : __DIR__.'/../snapshot.json'), true, 512, JSON_THROW_ON_ERROR);
+$profiles = array_filter($profiles, fn($p) => !isset($p['ticker']));
 $companies = array_unique(array_column($profiles, 'company'));
 $q = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
 $company = $_GET['company'] ?? '';
 $visible = array_filter($profiles, fn($p) =>
     (!$company || $company === $p['company']) &&
     stripos(implode(' ', [$p['name'], $p['company'], $p['role'], $p['detail'], $p['snippet'] ?? '']), $q) !== false);
-function e(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
+
 ?>
 <!doctype html>
 <html lang="en-AU">
@@ -123,7 +260,7 @@ article{padding:24px;background:white;border-top:3px solid #28725d;display:flex;
 article small,a{color:#206450}article p{margin:0 0 16px}details{margin:0 0 18px;font-size:15px}summary{cursor:pointer}
 footer{margin-top:auto;border-top:1px solid #ddd;padding-top:14px;font-size:14px}a{overflow-wrap:anywhere}
 </style>
-<header><div><b>Old Boyz Club</b><small>Australia &nbsp; / &nbsp; FY 2024</small>
+<header><div><a href="?">← Board cards</a><small>Australia &nbsp; / &nbsp; FY 2024</small>
 <?php if (defined('OBC_DIRECTORY')): ?>
 <a href="?installer=1">Updates</a><a href="?pin=manage">Lock directory</a>
 <?php endif ?>
@@ -131,11 +268,11 @@ footer{margin-top:auto;border-top:1px solid #ddd;padding-top:14px;font-size:14px
 <main>
 <h1>Board directory</h1>
 Historical appointments from three annual reports. Roles may have changed since publication.
-<form>
+<form><input type="hidden" name="archive" value="1">
 <input name="q" value="<?=e($q)?>" aria-label="Search profiles" placeholder="Search by name, company or role">
 <select name="company" aria-label="Company"><option value="">All companies</option>
 <?php foreach ($companies as $c): ?><option <?=$c === $company ? 'selected' : ''?>><?=e($c)?></option><?php endforeach ?>
-</select><button>Search</button><a href="?">Reset</a>
+</select><button>Search</button><a href="?archive=1">Reset</a>
 </form>
 <small><?=count($visible)?> of <?=count($profiles)?> profiles</small>
 <section>

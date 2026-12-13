@@ -1,16 +1,18 @@
 name: Board sources
-on: push
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, feature/board-profile-loader]
+    paths: [public/index.php, test-loader.py, .github/workflows/sources.yml]
 permissions:
   contents: read
 jobs:
   sources:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - run: |
-          php -d display_errors=1 public/index.php --boards > boards.json 2>&1 || { echo "::error::$(head -c 450 boards.json | tr "\n" " ")"; exit 1; }
-          echo "::notice::$(cat boards.json)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v6
         with:
-          name: boards
-          path: boards.json
+          persist-credentials: false
+      - name: Refresh both cards from live sources inside an isolated installation
+        run: OBC_TEST_SOURCES=1 python3 test-loader.py

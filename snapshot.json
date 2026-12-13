@@ -288,5 +288,49 @@
         "page": 39,
         "year": 2024,
         "source": "https://raw.githubusercontent.com/NatDy96/RAG/86da1772dc0a01ebc092b4e70a29f2dc541f85ca/data/reports/wow_2024.pdf#page=39"
+    },
+    {
+        "ticker": "BSL",
+        "name": "Board of directors",
+        "company": "BLUESCOPE STEEL LIMITED",
+        "source": "https://www.bluescope.com/our-company/who-we-are/our-leadership",
+        "board": {
+            "company": "BLUESCOPE STEEL LIMITED",
+            "directors": {
+                "Jane McAloon, AM": "Chair (Independent)",
+                "Tania Archibald": "Managing Director & CEO",
+                "Jennifer Lambert": "Non-Executive Director (Independent)",
+                "Kathleen Conlon": "Non-Executive Director (Independent)",
+                "ZhiQiang Zhang": "Non-Executive Director (Independent)",
+                "K’Lynne Johnson": "Non-Executive Director (Independent)",
+                "Alistair Field": "Non-Executive Director (Independent)",
+                "Cheri Phyfer": "Non-Executive Director (Independent)",
+                "John Nowlan": "Non-Executive Director (Non-Independent)",
+                "Michael Morley": "Non-Executive Director (Independent)"
+            },
+            "checked": "2026-12-13T08:30:43+00:00",
+            "sha256": "eb4431c19f476d337a3d02b450ffac21f8162e006e64d05aef53f510ef858605"
+        }
+    },
+    {
+        "ticker": "CPU",
+        "name": "Board of directors",
+        "company": "COMPUTERSHARE LIMITED.",
+        "source": "https://www.computershare.com/corporate/about-us/board-of-directors",
+        "board": {
+            "company": "COMPUTERSHARE LIMITED.",
+            "directors": {
+                "Paul Reynolds": "Chairman",
+                "Stuart Irving": "Chief Executive Officer and President",
+                "Abigail Cleland": "Non-executive Director",
+                "Tiffany Fuller": "Non-executive Director",
+                "Alexis George": "Non-executive Director",
+                "John Nendick": "Non-executive Director",
+                "Gerrard Schmid": "Non-executive Director",
+                "Joseph Velli": "Non-executive Director"
+            },
+            "checked": "2026-12-13T08:30:45+00:00",
+            "sha256": "401a6222d53172a8d1b3b98a6b4ee017f654c310aba0358f1926e486ae0176ba"
+        }
     }
 ]

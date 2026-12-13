@@ -11,7 +11,7 @@ Use the 20 completed calendar years 2006–2025. For each year, take the largest
 ## Milestones
 
 - [x] Start the standalone installer, source downloads and 2024 report extraction.
-- [ ] Publish two source-linked board cards from different industries.
+- [x] Publish two source-linked board cards from different industries.
 - [ ] Obtain a licensed point-in-time ranking source. Record rank, market value, date, source and gaps across up to 10,000 company-years.
 - [ ] Reconstruct one past year for each pilot company from annual reports and appointment and cessation announcements. Record the document URL, hash, publication date, page or section, role and effective date.
 - [ ] Assign stable company and person identifiers. Review ambiguous names and mergers manually. Keep directors separate from secretaries and other executives.

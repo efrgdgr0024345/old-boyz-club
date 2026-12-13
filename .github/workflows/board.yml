@@ -6,7 +6,7 @@ jobs:
   board-directory:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: |
           for file in *.php public/*.php; do php -l "$file" || exit 1; done
           php manifest.php | diff release-manifest.json -
