@@ -23,7 +23,7 @@ function documentBody(string $url): string {
         },
     ]);
     if (!curl_exec($client) || curl_getinfo($client, CURLINFO_RESPONSE_CODE) !== 200) {
-        throw new RuntimeException('Source unavailable at '.parse_url($url, PHP_URL_HOST));
+        throw new RuntimeException('Source unavailable '.curl_getinfo($client, CURLINFO_RESPONSE_CODE).' at '.parse_url($url, PHP_URL_HOST));
     }
     return $body;
 }
@@ -38,7 +38,7 @@ function directors(string $ticker, string $html): array {
         $name = $clean($name);
         $role = $clean($role);
         if (!$name || isset($rows[$name]) || strlen($name)>90 || strlen($role)>130 || !preg_match('/chair|director|CEO|chief executive/i', $role)) {
-            throw new RuntimeException('Invalid board entry');
+            throw new RuntimeException('Invalid board entry '.substr($name.' '.$role,0,160));
         }
         $rows[$name] = $role;
     };
