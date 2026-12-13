@@ -82,31 +82,31 @@ function pageStart(string $title,string $nonce): void {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title><?=e($title)?> · Old Boyz Club</title>
 <style nonce="<?=e($nonce)?>">
-#activity{padding:18px;background:#e2efea;border-radius:12px;margin:0 0 22px}#activity ol{padding-left:22px;font-size:14px;margin-bottom:0}#activity progress{width:100%;accent-color:#165955}
-:root{--ink:#192f35;--teal:#123e42;--line:#d6ded9;--muted:#496264;--paper:#f6f5ef;--radius:16px}
+#activity{padding:18px;background:#fff;border-radius:12px;margin:0 0 22px;box-shadow:0 10px 28px #1c1c1e14}#activity ol{padding-left:22px;font-size:14px;margin-bottom:0}#activity progress{width:100%;accent-color:#007aff}
+:root{--ink:#1c1c1e;--teal:#1c1c1e;--line:#e5e5ea;--muted:#8e8e93;--paper:#f2f2f7;--action:#007aff;--radius:12px}
 *{box-sizing:border-box}
 html{scrollbar-gutter:stable;scroll-padding-top:16px}
-body{max-width:1240px;margin:auto;padding:0 26px 44px;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui}
-a{color:#125860;text-underline-offset:4px}
+body{max-width:1240px;margin:auto;padding:0 22px 48px;background:var(--paper);color:var(--ink);font:17px/1.45 Inter,Helvetica,system-ui}
+a{color:var(--action);text-underline-offset:4px}
 a:hover{text-decoration:underline}
-:focus-visible{outline:3px solid #bf651b;outline-offset:3px}
-h1{font:normal clamp(36px,5vw,54px)/1.1 Georgia;letter-spacing:-.035em;margin:0}
-h2{font:normal 32px/1.12 Georgia;letter-spacing:-.025em}
-button,input,select{font:inherit;border-radius:9px;padding:10px 14px;border:1px solid #a9bab8;max-width:100%}
-button{cursor:pointer;background:var(--teal);border-color:var(--teal);color:white;font-weight:600;font-size:14px}
-button:hover{background:#205a60}button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid var(--action);outline-offset:3px}
+h1{font:700 clamp(32px,5vw,40px)/1.15 Inter,Helvetica,system-ui;letter-spacing:-.03em;margin:0}
+h2{font:700 22px/1.2 Inter,Helvetica,system-ui;letter-spacing:-.02em}
+button,input,select{font:inherit;border-radius:12px;padding:10px 14px;border:1px solid var(--line);max-width:100%;background:white;color:var(--ink)}
+button{cursor:pointer;background:var(--ink);border-color:var(--ink);color:white;font-weight:600;font-size:15px}
+button:hover{background:#3a3a3c}button:disabled{opacity:.6;cursor:wait}
 summary{cursor:pointer}
 .site{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0;border-bottom:1px solid var(--line);margin-bottom:32px}
 .site a{display:block;text-decoration:none;color:var(--teal);white-space:nowrap}
-.site .brand{font:bold 23px Georgia;letter-spacing:-.8px}
+.site .brand{font:600 15px Inter,Helvetica,system-ui;letter-spacing:-.02em;color:var(--muted)}
 .site nav,.site .account{display:flex;align-items:center;gap:2px;font:500 14px/1.4 system-ui}
 .site nav a,.site .account a{padding:11px 10px;border-radius:9px;text-align:center}
-.site a:hover{background:#e4ebe7}
-.site nav a[aria-current=page]{background:var(--teal);color:white}
+.site a:hover{background:#e5e5ea}
+.site nav a[aria-current=page]{background:var(--ink);color:white}
 .site .account a{font-size:13px;color:var(--muted)}
 .subnav{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font-size:14px}
 @media(max-width:1190px){.site{flex-wrap:wrap;gap:12px}.site nav{order:3;width:100%;justify-content:space-between}}
-@media(max-width:890px){body{padding-inline:14px}.site{margin-bottom:22px;padding:12px 0}.site nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));font-size:13px;gap:4px}.site nav a{padding:10px 2px;white-space:normal;display:grid;place-items:center;height:100%;background:#e9eeea;overflow-wrap:anywhere}.site nav a:last-child{grid-column:span 2}.site .account a{padding:10px 6px}.site .brand{font-size:21px}}
+@media(max-width:890px){body{padding-inline:14px}.site{margin-bottom:22px;padding:12px 0}.site nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));font-size:13px;gap:4px}.site nav a{padding:10px 2px;white-space:normal;display:grid;place-items:center;height:100%;background:#e5e5ea;overflow-wrap:anywhere}.site nav a:last-child{grid-column:span 2}.site .account a{padding:10px 6px}.site .brand{font-size:15px}}
 <?php
 }
 
@@ -1977,17 +1977,17 @@ pageStart('Board cards',$styleNonce);
 .actions,.foot,summary{font-size:14px}
 .intro{margin-bottom:26px}h2,p{margin:0}
 
-p{color:#546468;margin-top:9px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
-article{background:white;box-shadow:0 5px 18px #14323109;border-radius:18px;border:1px solid #d6dad1;overflow:hidden;display:flex;flex-direction:column;--ink:#164d60;--accent:#adede9}
-article+article{--ink:#57364e;--accent:#ffcf98}
+p{color:#8e8e93;margin-top:9px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+article{background:white;box-shadow:0 10px 28px #1c1c1e14;border-radius:18px;border:1px solid #e5e5ea;overflow:hidden;display:flex;flex-direction:column;--ink:#1c1c1e;--accent:#007aff}
+article+article{--ink:#1c1c1e;--accent:#8e8e93}
 .top{background:var(--ink);color:white;position:relative;overflow:hidden;padding:23px 26px}
 svg{position:absolute;right:0;bottom:0;color:var(--accent);width:38%;opacity:.55}
 small{font:600 12px ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px}
-.top small{color:var(--accent)}h2{font:normal 36px Georgia;letter-spacing:-1px;margin-top:20px;position:relative}
+.top small{color:var(--accent)}h2{font:700 34px/1.15 Inter,Helvetica,system-ui;letter-spacing:-.03em;margin-top:20px;position:relative}
 .list{padding:8px 24px 14px;flex:1}.row{gap:2px 16px;min-height:50px;border-bottom:1px solid #edf0ed;padding:9px 0}
 .row:last-child{border:0}.row b{font-weight:560;font-size:15px}.row span{color:#53636a;font-size:13px}
-.row:first-child span{background:#ecf1e6;color:#315349;border-radius:6px;padding:3px 8px}
-.foot{margin:0 24px;padding:16px 0;border-top:1px solid #d6dad1;font-size:13px;color:#43565b}
+.row:first-child span{background:#f2f2f7;color:#1c1c1e;border-radius:6px;padding:3px 8px}
+.foot{margin:0 24px;padding:16px 0;border-top:1px solid #e5e5ea;font-size:13px;color:#8e8e93}
 summary{border:1px solid #c5ccc6;background:white;color:#192f35;border-radius:9px;padding:10px 15px;cursor:pointer;font-weight:600}
 summary{display:inline-block}summary:hover{background:#e6ece5}
 details{margin:0 24px 14px}details[open]~.list{display:none}details[open]{flex:1}

@@ -1056,17 +1056,17 @@ pageStart('Board cards',$styleNonce);
 .actions,.foot,summary{font-size:14px}
 .intro{margin-bottom:26px}h2,p{margin:0}
 
-p{color:#546468;margin-top:9px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
-article{background:white;box-shadow:0 5px 18px #14323109;border-radius:18px;border:1px solid #d6dad1;overflow:hidden;display:flex;flex-direction:column;--ink:#164d60;--accent:#adede9}
-article+article{--ink:#57364e;--accent:#ffcf98}
+p{color:#8e8e93;margin-top:9px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+article{background:white;box-shadow:0 10px 28px #1c1c1e14;border-radius:18px;border:1px solid #e5e5ea;overflow:hidden;display:flex;flex-direction:column;--ink:#1c1c1e;--accent:#007aff}
+article+article{--ink:#1c1c1e;--accent:#8e8e93}
 .top{background:var(--ink);color:white;position:relative;overflow:hidden;padding:23px 26px}
 svg{position:absolute;right:0;bottom:0;color:var(--accent);width:38%;opacity:.55}
 small{font:600 12px ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px}
-.top small{color:var(--accent)}h2{font:normal 36px Georgia;letter-spacing:-1px;margin-top:20px;position:relative}
+.top small{color:var(--accent)}h2{font:700 34px/1.15 Inter,Helvetica,system-ui;letter-spacing:-.03em;margin-top:20px;position:relative}
 .list{padding:8px 24px 14px;flex:1}.row{gap:2px 16px;min-height:50px;border-bottom:1px solid #edf0ed;padding:9px 0}
 .row:last-child{border:0}.row b{font-weight:560;font-size:15px}.row span{color:#53636a;font-size:13px}
-.row:first-child span{background:#ecf1e6;color:#315349;border-radius:6px;padding:3px 8px}
-.foot{margin:0 24px;padding:16px 0;border-top:1px solid #d6dad1;font-size:13px;color:#43565b}
+.row:first-child span{background:#f2f2f7;color:#1c1c1e;border-radius:6px;padding:3px 8px}
+.foot{margin:0 24px;padding:16px 0;border-top:1px solid #e5e5ea;font-size:13px;color:#8e8e93}
 summary{border:1px solid #c5ccc6;background:white;color:#192f35;border-radius:9px;padding:10px 15px;cursor:pointer;font-weight:600}
 summary{display:inline-block}summary:hover{background:#e6ece5}
 details{margin:0 24px 14px}details[open]~.list{display:none}details[open]{flex:1}

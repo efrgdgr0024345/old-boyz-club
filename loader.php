@@ -132,25 +132,25 @@ OBC_UI_JS;
     public static function css(): string
     {
         return <<<'OBC_UI_CSS'
-*{box-sizing:border-box}body{margin:0;font:16px/1.55 system-ui;background:#f6f4ec;color:#152e29}
+*{box-sizing:border-box}body{margin:0;font:17px/1.45 Inter,Helvetica,system-ui;background:#f2f2f7;color:#1c1c1e}
 .auth-layout{display:grid;grid-template-columns:36% 1fr;min-height:100vh}
-.auth-aside{background:#12382f;color:white;padding:5vw;display:flex;flex-direction:column;justify-content:space-between}
+.auth-aside{background:#1c1c1e;color:white;padding:5vw;display:flex;flex-direction:column;justify-content:space-between}
 .ac-brand,.btn,.auth-feature{display:inline-flex;align-items:center;gap:10px;text-decoration:none}
 .ac-brand{font-weight:700;color:white}.auth-feature{display:flex;margin:12px 0}
-.auth-story h2{font:normal clamp(32px,4vw,64px)/1.1 Georgia}
+.auth-story h2{font:700 clamp(32px,4vw,56px)/1.1 Inter,Helvetica,system-ui;letter-spacing:-.03em}
 .auth-main{padding:6vw;align-self:center;overflow-wrap:anywhere;min-width:0}
 .auth-card,.setup-content{max-width:680px;margin:auto}.auth-card{max-width:400px}
-.icon{width:21px;height:21px}.eyebrow,.auth-caption{font:600 12px monospace;letter-spacing:1px}
-h1,h2{line-height:1.2}h1{font:normal 40px Georgia;margin:12px 0}
-button,input,.btn{border:1px solid #45695b;border-radius:7px;padding:12px 18px;font:inherit}
-input,.w-100,progress{width:100%}input{display:block;margin:6px 0 14px}
-.btn{cursor:pointer;background:white;color:#12382f;margin:8px 6px 8px 0;justify-content:center}
-.btn-primary{background:#12382f;color:white}.btn:hover{outline:2px solid #93bda7}
-.card,dialog,.alert{background:white;padding:24px;border:1px solid #ccd5cc;border-radius:14px;margin:16px auto}
-dialog{max-width:min(520px,94vw)}dialog::backdrop{background:#102e2988}
+.icon{width:21px;height:21px}.eyebrow,.auth-caption{font:600 12px Inter,Helvetica,system-ui;letter-spacing:.04em;color:#8e8e93}
+h1,h2{line-height:1.2}h1{font:700 34px/1.15 Inter,Helvetica,system-ui;letter-spacing:-.03em;margin:12px 0}
+button,input,.btn{border:1px solid #e5e5ea;border-radius:12px;padding:12px 18px;font:inherit}
+input,.w-100,progress{width:100%}input{display:block;margin:6px 0 14px;background:white}
+.btn{cursor:pointer;background:white;color:#1c1c1e;margin:8px 6px 8px 0;justify-content:center}
+.btn-primary{background:#1c1c1e;color:white}.btn:hover{outline:2px solid #007aff}
+.card,dialog,.alert{background:white;padding:24px;border:0;border-radius:16px;margin:16px auto;box-shadow:0 10px 28px #1c1c1e14}
+dialog{max-width:min(520px,94vw)}dialog::backdrop{background:#1c1c1e66}
 .alert-danger{color:#932d17}.setup-steps{display:flex;gap:12px;flex-wrap:wrap}.setup-step span{margin-right:6px}
 .active,dt,[data-state=working] li[data-state=working]{font-weight:bold}
-dd{margin:0 0 10px}.auth-foot,.muted,.form-hint,.setup-steps{font-size:14px;color:#45695b}
+dd{margin:0 0 10px}.auth-foot,.muted,.form-hint,.setup-steps{font-size:15px;color:#8e8e93}
 summary{cursor:pointer}details{margin:16px 0}.skip-link:not(:focus){position:absolute;left:-100vw}
 @media(max-width:740px){.auth-layout{display:block}.auth-story,.auth-caption{display:none}.card{padding:16px}}
 OBC_UI_CSS;
@@ -163,7 +163,7 @@ OBC_UI_CSS;
 
     private static function siteIcon(): string
     {
-        $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#08132f"/><path d="M16 6v11L6 24m10-7 10 7" fill="none" stroke="#22f1a0" stroke-width="2" stroke-linecap="round"/><g fill="#22f1a0"><circle cx="16" cy="17" r="4.8"/><circle cx="16" cy="6" r="3"/><circle cx="6" cy="24" r="3"/><circle cx="26" cy="24" r="3"/></g></svg>';
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#1c1c1e"/><path d="M16 6v11L6 24m10-7 10 7" fill="none" stroke="#007aff" stroke-width="2" stroke-linecap="round"/><g fill="#007aff"><circle cx="16" cy="17" r="4.8"/><circle cx="16" cy="6" r="3"/><circle cx="6" cy="24" r="3"/><circle cx="26" cy="24" r="3"/></g></svg>';
         return 'data:image/svg+xml;base64,' . base64_encode($svg);
     }
 
