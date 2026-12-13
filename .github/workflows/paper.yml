@@ -1,15 +1,30 @@
 name: Paper availability
 on: [workflow_dispatch, push]
-permissions: {}
+permissions:
+  contents: read
 jobs:
   paper:
     runs-on: ubuntu-latest
+    timeout-minutes: 4
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils tesseract-ocr
-          curl -fsS --max-time 30 https://www.cis.upenn.edu/~mkearns/teaching/NetworkedLife/pagerank.pdf -o paper.pdf
-          for n in 1 3 4 5 6 7 8; do
-            pdftoppm -singlefile -f "$n" -scale-to 1400 -png paper.pdf page
-            tesseract page.png stdout >ocr
-            echo "::notice::Page $n $(grep -E '(^[0-9]|PageRank|rank source|Rank Source|Brin|Motwani|Winograd)' ocr |head -7|tr '\n' ' '|cut -c1-300)"
-          done
+          pip install playwright
+          php -S 127.0.0.1:8900 -t public &
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser=p.chromium.launch(channel='chrome')
+              for name in ['rank','anatomy']:
+                  t=browser.new_page()
+                  results=[]
+                  t.on('response',lambda r: results.append((r.status,r.headers.get('content-type',''))) if '.pdf' in r.url else None)
+                  t.on('console',lambda m: print('::notice::',m.text[:160]) if m.type=='error' else None)
+                  t.goto('http://127.0.0.1:8900/?method=1&paper='+name)
+                  t.locator('iframe').scroll_into_view_if_needed()
+                  t.wait_for_timeout(2500)
+                  print('::notice::',name,results,[f.url[:90] for f in t.frames])
+                  assert any(s==200 and mime.startswith('application/pdf') for s,mime in results)
+          PY

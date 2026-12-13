@@ -323,7 +323,7 @@ function rankBoards(array $graph, array $weights): array {
 }
 
 if (PHP_SAPI === 'cli' && defined('OBC_NETWORK_TEST')) return;
-if (isset($_GET['network'])) {
+if (isset($_GET['network']) || isset($_GET['method'])) {
     $graph = boardGraph($snapshot, $boards);
     $companies = $graph['companies'];
     $people = $graph['people'];
@@ -351,6 +351,157 @@ if (isset($_GET['network'])) {
     $scenario = $weights == $defaults ? [] : $weights;
     $link = static fn($code='', $who='', $reset=false) => '?'.e(http_build_query(
         ['network'=>1,'company'=>$code,'person'=>$who] + ($reset ? [] : $scenario)));
+    if (isset($_GET['method'])) {
+        $papers = [
+            'rank'=>['The PageRank Citation Ranking: Bringing Order to the Web',
+                'Lawrence Page, Sergey Brin, Rajeev Motwani and Terry Winograd',
+                'Stanford technical report · University of Pennsylvania copy',
+                'https://www.cis.upenn.edu/~mkearns/teaching/NetworkedLife/pagerank.pdf'],
+            'anatomy'=>['The Anatomy of a Large-Scale Hypertextual Web Search Engine',
+                'Sergey Brin and Lawrence Page', 'Computer Networks and ISDN Systems, 1998 · Stanford copy',
+                'https://snap.stanford.edu/class/cs224w-readings/Brin98Anatomy.pdf'],
+        ];
+        $paper = ($_GET['paper'] ?? '') === 'anatomy' ? 'anatomy' : 'rank';
+        [$title,$authors,$publication,$pdf] = $papers[$paper];
+        // Keep the application locked down. Only this route can embed the chosen PDF.
+        $styleNonce ??= base64_encode(random_bytes(18));
+        header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; frame-src $pdf; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+        header('Referrer-Policy: no-referrer');
+        $method = static fn($who,$paper) => '?'.e(http_build_query(
+            ['method'=>1,'person'=>$who,'company'=>$who===$id ? $choice : '','paper'=>$paper]+$scenario));
+        $samples = array_slice($incoming, 0, 3, true);
+        $priorSum = array_sum(array_column($scores,'points'));
+        $d = $weights['flow']/100;
+?>
+<!doctype html>
+<html lang="en-AU">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How PageRank works · Old Boyz Club</title>
+<style nonce="<?=e($styleNonce)?>">
+*{box-sizing:border-box}html{scroll-padding-top:16px}
+body{margin:0;background:#f6f5ef;color:#183438;font:16px/1.55 system-ui}
+main,header{max-width:1180px;margin:auto;padding:0 26px}
+header,nav,.bar,.key,.tabs{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}header{padding-block:21px;border-bottom:1px solid #cdd3ca}
+header b{font:700 21px Georgia;letter-spacing:-.7px}a{color:#165267;text-underline-offset:4px}
+nav a{font-size:14px;text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3,p{margin:0}h1,h2{font:normal clamp(38px,5vw,58px)/1.1 Georgia;letter-spacing:-1.6px}
+h2{font-size:clamp(28px,4vw,37px);letter-spacing:-.7px}h3{font-size:17px}
+p{color:#445f63}small,.tag{font:600 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px}
+section{margin:38px 0 46px}.lead{margin:11px 0 22px;max-width:79ch}
+.fig,.formula,.reader{background:white;border:1px solid #d6dad1;border-radius:18px;overflow:hidden}
+.fig{display:grid;grid-template-columns:1.08fr 1fr}
+.map{background:#113c40;color:#f7fcfa;padding:24px;display:flex;flex-direction:column;justify-content:space-between}
+.map small{color:#b1e4d7}.map h2{margin-top:8px;font-size:30px}.map p{color:#cfe2dd;font-size:13px}
+.map a{color:white}.mesh{display:grid;grid-template-columns:repeat(3,1fr);position:relative;isolation:isolate;margin:22px 0;gap:12px}
+.mesh svg{position:absolute;width:100%;height:100%;z-index:-1}
+.hub{grid-column:1/-1;justify-self:center;display:grid;align-content:center;width:126px;height:126px;border:1px solid #a8e6d1;border-radius:50%;text-align:center;background:#194f51;box-shadow:0 0 0 7px #ffffff0b}
+.hub strong{font:38px Georgia;color:#c9f7c7}.hub span{font-size:12px}
+.mesh a{display:block;margin-top:58px;border:1px solid #76a4a0;border-radius:10px;font-size:13px;text-align:center;padding:10px 4px;background:#1f5154;overflow-wrap:anywhere;text-decoration:none}
+.mesh a:hover{background:#2e6565}.mesh a b{display:block;color:#d3f5c5;font:normal 23px Georgia;margin:4px 0}
+.inputs{padding:24px 26px}.inputs dl{margin:6px 0 16px}
+dt{font-weight:650;display:flex;justify-content:space-between;gap:8px;margin-top:12px}
+dt b{color:#165267;font-variant-numeric:tabular-nums}
+dd{margin:2px 0 0;font-size:14px;color:#455e62}
+.key{gap:5px;margin-top:10px}.key span{border-radius:5px;padding:3px 7px;background:#e6f1ec;font-size:13px}
+.btn,.tabs a{display:inline-block;border-radius:8px;font-size:14px;text-decoration:none;padding:10px 14px;border:1px solid #bfcdcb}
+.btn,.tabs a[aria-current=true]{background:#164d60;color:white;border-color:#164d60}.btn:hover,.tabs a:hover{text-decoration:underline}
+.formulas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:20px 0}
+.formula{padding:22px}.formula p{font-size:15px}.formula small{color:#417264;display:block;margin-bottom:6px}
+.eq{padding:15px 8px;background:#eef5f0;font:21px/1.9 Georgia,serif;text-align:center;margin:14px 0;border-radius:9px;color:#113c40}
+.eq sub,.eq sup{font-size:65%}.eq span{white-space:nowrap;display:inline-block}
+.wide{grid-column:1/-1}.wide .eq{font-size:clamp(19px,3vw,28px);background:#113c40;color:#fff}
+.note{border-left:3px solid #527f74;padding-left:15px;font-size:15px}
+.tabs{margin:20px 0 14px;gap:7px}.reader .bar{padding:22px}.reader h3{max-width:65ch;font:normal 23px Georgia}
+.reader p{font-size:14px;margin-top:6px}.reader .guide{margin:0;padding:0 22px 18px}iframe{display:block;border:0;width:100%;height:85vh;min-height:460px;background:#e3ebe6}
+.reader:target iframe{height:92vh}.help{margin-top:12px;font-size:14px}
+@media(max-width:850px){.fig,.formulas{grid-template-columns:minmax(0,1fr)}.map{padding:20px}.mesh{max-width:550px;width:100%;align-self:center}}
+@media(max-width:540px){main,header{padding-inline:14px}section{margin:24px 0}.map,.inputs,.formula,.reader .bar{padding:16px}.mesh{gap:5px}.mesh a{font-size:12px}.eq{font-size:18px}.tabs a{font-size:13px;padding:9px}.hub{width:112px;height:112px}}
+</style>
+<header><b>Old Boyz Club</b><nav><a href="?">Board cards</a><a href="<?=$link($choice,$id)?>">Board network</a><a href="#paper">Read the paper ↓</a></nav></header>
+<main>
+<section>
+<h1>How PageRank works</h1>
+<p class="lead">Board service gives each person a starting share. Directors pass part of that share to the people they served with. Each round includes what their colleagues received in the previous round.</p>
+<div class="fig">
+<div class="map">
+<div><small>Selected director · Rank <?=$score['place']?> of <?=count($people)?></small><h2><?=e($person['name'])?></h2></div>
+<div class="mesh">
+<svg viewBox="0 0 300 240" preserveAspectRatio="none" aria-hidden="true">
+<?php foreach (array_keys($samples) as $n => $peer): $x = 50+100*$n; ?>
+<path d="M150 50 Q <?=$x?> 83 <?=$x?> 187" stroke="#c9f7c7" stroke-width="1.6" fill="none"/>
+<path d="M150 50 Q <?=$x+24?> 100 <?=$x+6?> 187" stroke="#a0cecb" stroke-dasharray="4 4" fill="none"/>
+<?php endforeach ?>
+</svg>
+<div class="hub"><strong><?=number_format($score['score'],1)?></strong><span>Relative score</span></div>
+<?php foreach ($samples as $peer => $amount): ?>
+<a href="<?=$method($peer,$paper)?>"><?=e($people[$peer]['name'])?><b>+<?=number_format($amount,2)?></b>Return <?=number_format($scores[$peer]['incoming'][$id],2)?></a>
+<?php endforeach ?>
+</div>
+<div><small>Service <?=number_format($score['service'],1)?> · Network <?=number_format($score['network'],1)?></small>
+<p>Showing <?=count($samples)?> of <?=count($incoming)?> colleagues by points received. Solid lines show points in, dashed lines show points returned. Select a colleague to see their calculation.</p></div>
+</div>
+<div class="inputs"><small>Applied weights</small>
+<dl><dt>Network share <b>d = <?=$weights['flow']?>%</b></dt><dd>How much of each round comes from colleagues. The remaining <?=round(100-$weights['flow'],2)?>% comes from service.</dd>
+<dt>Tenure bonus <b>t = <?=$weights['tenure']?>%</b></dt><dd>Rewards consecutive years on one board. A break resets the count.</dd>
+<dt>CEO transition <b>c = <?=$weights['ceo']?>%</b></dt><dd>Recognises a documented change from director to CEO once, in the year of the move.</dd>
+<dt>Repeat ties <b>r = <?=$weights['repeat']?>%</b></dt><dd>Each additional shared company strengthens the link between two people.</dd>
+<dt>Company weight <b>w<sub>b</sub></b></dt><dd>Scales service at company b. These multipliers reflect your assumptions about company importance.</dd></dl>
+<div class="key"><?php foreach ($companies as $code=>$company): ?><span title="<?=e($company)?>"><?=e($code)?> <?=$weights['w'][$code]?>×</span><?php endforeach ?></div>
+<p class="help"><a href="<?=$link($choice,$id)?>#weights">Adjust weights in the network ↗</a></p></div>
+</div>
+</section>
+<section id="math">
+<h2>From service to a score</h2>
+<p class="lead">The first two steps define our board model. The third applies personalized PageRank. The last turns each share into a score out of 100. Percentages enter the equations as decimals.</p>
+<div class="formulas">
+<div class="formula">
+<small>01 · Starting share</small><h3>What service has been recorded?</h3>
+<div class="eq"><span>S<sub>i</sub> = ∑<sub>b,y</sub> w<sub>b</sub></span> <span>(1 + t min(k<sub>iby</sub>, 9) + c I<sub>iby</sub>)</span><br>
+<span>p<sub>i</sub> = S<sub>i</sub> / ∑<sub>j</sub> S<sub>j</sub></span></div>
+<p>For director <i>i</i>, count each company <i>b</i> and calendar year <i>y</i> of service once. <i>k</i> counts preceding consecutive years there. <i>I</i> is 1 for a verified CEO transition and 0 otherwise. Divide service points <i>S</i> by everyone’s total to obtain starting share <i>p</i>.</p>
+<p class="help"><b><?=number_format($score['points'],2)?> / <?=number_format($priorSum,2)?> ≈ <?=number_format(100*$score['points']/$priorSum,3)?>%</b> for <?=e($person['name'])?>.</p>
+</div>
+<div class="formula">
+<small>02 · Link strength</small><h3>Who shares each director’s score?</h3>
+<div class="eq"><span>L<sub>ji</sub> = 1 + r (m<sub>ji</sub> − 1)</span><br>
+<span>P<sub>ji</sub> = L<sub>ji</sub> / ∑<sub>k</sub> L<sub>jk</sub></span></div>
+<p>For each connected pair, <i>m</i> counts distinct companies where <i>j</i> and <i>i</i> appeared on the same roster. Divide link strength <i>L</i> by the sum over all colleagues of <i>j</i>. This gives the fraction <i>P</i> sent to <i>i</i>. Unconnected pairs and self-links have zero weight.</p>
+<p class="help">At this setting, one shared company gives <b>1</b> unit of link strength and two give <b><?=round(1+$weights['repeat']/100,4)?></b>.</p>
+</div>
+<div class="formula wide">
+<small>03 · Personalized PageRank</small><h3>How does influence travel back?</h3>
+<div class="eq"><span>R<sub>i</sub><sup>(n+1)</sup> =</span> <span>(1 − d + d D<sup>(n)</sup>) p<sub>i</sub></span> <span>+ d ∑<sub>j</sub> P<sub>ji</sub> R<sub>j</sub><sup>(n)</sup></span></div>
+<p>Start with <i>R</i><sup>(0)</sup> = <i>p</i>. In round <i>n</i>, each colleague’s current share <i>R</i> contributes to the next round through <i>P</i>. The damping factor <i>d</i> is <?=round($d,4)?> here. <i>D</i> is the total share of people with no links. We return that share through <i>p</i> so the total stays at 1.</p>
+</div>
+<div class="formula"><small>04 · Convergence</small><h3>When do we stop?</h3>
+<div class="eq">∑<sub>i</sub> |R<sub>i</sub><sup>(n+1)</sup> − R<sub>i</sub><sup>(n)</sup>| &lt; 10<sup>−11</sup></div>
+<p>The calculation stops when the absolute changes across everyone sum to less than this threshold, or after 200 rounds. This scenario took <b><?=$score['iterations']?> rounds</b>.</p></div>
+<div class="formula"><small>05 · Display</small><h3>Why does the leader score 100?</h3>
+<div class="eq">Score<sub>i</sub> = 100 R<sub>i</sub> / max<sub>j</sub> R<sub>j</sub></div>
+<p>Divide each final share by the largest. The selected share of <?=number_format($score['mass']*100,3)?>% becomes <b><?=number_format($score['score'],1)?> out of 100</b>. Equal scores at one decimal place share a rank.</p></div>
+</div>
+<p class="note"><strong>Comparing with the paper.</strong> Web links have a direction. Here, a shared roster connects people both ways, and each person divides their share among different colleagues. We use service as the restart distribution. Our default damping is 35%, while the 1998 search-engine paper describes 85% as typical. Age is excluded. Coverage gaps and related boards can affect every score.</p>
+</section>
+<section id="paper">
+<h2>Read the original research</h2>
+<div class="tabs">
+<a href="<?=$method($id,'rank')?>#paper" aria-current="<?=$paper==='rank'?'true':'false'?>">PageRank report</a>
+<a href="<?=$method($id,'anatomy')?>#paper" aria-current="<?=$paper==='anatomy'?'true':'false'?>">1998 Google paper</a>
+</div>
+<div class="reader">
+<div class="bar"><div><h3><?=e($title)?></h3><p><?=e($authors)?><br><?=e($publication)?></p></div>
+<a class="btn" href="<?=e($pdf)?>" target="_blank" rel="noopener noreferrer">Open PDF ↗</a></div>
+<p class="guide"><?=$paper==='rank'?'Start on pages 4–6 for the rank source, random surfer model, computation and dangling links.':'See section 2.1.1 for the original formula and the choice of damping factor.'?> If the viewer is unavailable, use Open PDF.</p>
+<iframe title="<?=e($title)?> PDF viewer" referrerpolicy="no-referrer" src="<?=e($pdf)?>#view=FitH&amp;zoom=page-width"></iframe>
+</div>
+<p class="help"><a href="#math">Back to the equations ↑</a> &nbsp; · &nbsp; <a href="<?=$link($choice,$id)?>">Return to the selected profile</a></p>
+</section>
+</main></html>
+<?php
+        return;
+    }
 ?>
 <!doctype html><html lang="en-AU"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?=e($person['name'])?> · Board network</title>
@@ -391,7 +542,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 @media(max-width:950px){main{grid-template-columns:1fr 1fr}.multipliers-grid{grid-template-columns:1fr 1fr}}
 @media(max-width:640px){.multipliers-grid{grid-template-columns:1fr}.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}.controls label{min-width:0}.controls a{padding:0}.controls button{padding:11px 6px}.intro{margin:12px 0}aside{padding:12px}.score strong{font-size:32px}}
 </style>
-<header><strong>Old Boyz Club</strong><a href="?">Board cards ↗</a></header>
+<header><strong>Old Boyz Club</strong><a href="?method=1&amp;<?=e(http_build_query(['company'=>$choice,'person'=>$id]+$scenario))?>">How PageRank works</a><a href="?">Board cards ↗</a></header>
 <div class="intro"><div><h1>Board network</h1>
 <p><?=count($companies)?> companies · <?=count($people)?> people · 2024 reports and dated snapshots · Partial coverage</p></div>
 <span class="adjust">Highest score = 100 · Scores rescale on each run</span></div>
@@ -514,7 +665,7 @@ details p{margin:18px 0}code{overflow-wrap:anywhere;font-size:12px}
 main>p{margin-bottom:30px}aside{font-size:14px;margin:22px 0 50px;color:#53636a}
 @media(max-width:825px){.grid{grid-template-columns:1fr}.intro{margin:24px 0}header,main{padding-inline:14px}.row{min-height:48px}.top{padding:20px}h2{font-size:31px}.list{padding-inline:18px}}
 </style>
-<header><b>Old Boyz Club</b><nav><a href="?network=1">Board network</a><a href="?archive=1">2024 archive</a>
+<header><b>Old Boyz Club</b><nav><a href="?network=1">Board network</a><a href="?method=1">How PageRank works</a><a href="?archive=1">2024 archive</a>
 <?php if ($hosted): ?><a href="?installer=1">Updates</a><a href="?pin=manage">Lock</a><?php endif ?>
 </nav></header>
 <main>
