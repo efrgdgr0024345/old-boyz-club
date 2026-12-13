@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 const BOARDS = [
-    'BEN' => 'https://www.bendigobank.com.au/about-us/leadership/',
-    'BOQ' => 'https://www.boq.com.au/about-us/board-of-directors',
+    'BSL' => 'https://www.bluescope.com/our-company/who-we-are/our-leadership',
+    'CPU' => 'https://www.computershare.com/corporate/about-us/board-of-directors',
 ];
 
 function issuerApi(string $ticker): string {
@@ -33,37 +33,41 @@ function directors(string $ticker, string $html): array {
     $doc->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
     $xpath = new DOMXPath($doc);
     $rows = [];
-    $name = null;
-    $end = false;
     $clean = static fn($text) => trim(preg_replace('/\s+/u', ' ', $text));
-    foreach ($xpath->query('//h1|//h2|//h4|//h5') as $node) {
-        $label = $clean($node->textContent);
-        if ($node->tagName === 'h2' && str_contains($label, $ticker === 'BEN' ? 'Board Committee Composition' : 'Useful links')) {
-            $end = true;
-            break;
-        }
-        if ($ticker === 'BEN' && $node->tagName === 'h5') {
-            $name = $label;
-            $detail = $clean($xpath->evaluate('string(following::text()[normalize-space()][1])', $node));
-            if (!preg_match('/^(.{0,35}?(?:Chair(?:man|person)?|Director)(?:, (?:Non-)?Independent)?)/i', $detail, $matches)) {
-                throw new RuntimeException("Unexpected BEN role for $name");
-            }
-            $role = $matches[1];
-        } elseif ($ticker === 'BOQ' && $node->tagName === 'h4') {
-            if ($name !== null) throw new RuntimeException('Missing BOQ role');
-            $name = $label;
-            continue;
-        } elseif ($ticker === 'BOQ' && $node->tagName === 'h5' && $name !== null) {
-            $role = $label;
-        } else continue;
-        if (!$name || isset($rows[$name]) || !preg_match('/chair|director/i', $role)) {
-            throw new RuntimeException("Invalid $ticker entry");
+    $add = static function ($name, $role) use (&$rows, $clean) {
+        $name = $clean($name);
+        $role = $clean($role);
+        if (!$name || isset($rows[$name]) || strlen($name)>90 || strlen($role)>130 || !preg_match('/chair|director|CEO|chief executive/i', $role)) {
+            throw new RuntimeException('Invalid board entry');
         }
         $rows[$name] = $role;
-        $name = null;
+    };
+    if ($ticker === 'BSL') {
+        $inBoard = false;
+        foreach ($xpath->query('//h2|//h4') as $node) {
+            $label = strtolower($clean($node->textContent));
+            if ($label === 'our board of directors') $inBoard = true;
+            if ($label === 'our executive leadership team') {
+                $inBoard = false;
+                break;
+            }
+            if ($inBoard && $node->tagName === 'h4') {
+                $role = $xpath->evaluate('string(following::div[@class="bs-profilelisting__card--desc"][1])', $node);
+                $add($node->textContent, $role);
+            }
+        }
+        if ($inBoard) throw new RuntimeException('Missing executive boundary');
+    } else {
+        if (strtolower($clean($xpath->evaluate('string(//h1)'))) !== 'board of directors') {
+            throw new RuntimeException('Unexpected company page');
+        }
+        foreach ($xpath->query('//h3') as $node) {
+            $role = $xpath->evaluate('string(following::text()[normalize-space()][1])', $node);
+            $add($node->textContent, $role);
+        }
     }
-    if (!$end || $name !== null || count($rows) < 5 || count($rows) > 20 ||
-        !preg_grep('/chair/i', $rows) || !preg_grep('/managing director/i', $rows)) {
+    if (count($rows) < 5 || count($rows) > 20 || !preg_grep('/chair/i', $rows) ||
+        !preg_grep('/CEO|chief executive/i', $rows)) {
         throw new RuntimeException("Incomplete $ticker board");
     }
     return $rows;
