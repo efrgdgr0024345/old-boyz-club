@@ -1,0 +1,38 @@
+name: Pilot source compatibility
+on:
+  push:
+    branches: [feature/board-profile-loader]
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pip install requests beautifulsoup4
+      - shell: python
+        run: |
+          import requests,re,time
+          from bs4 import BeautifulSoup
+          for name,url in [
+           ('caps','https://www.asx200list.com/'),
+           ('asx','https://www.asx.com.au/asx/v2/statistics/announcements.do?by=asxCode&asxCode=BHP&timeframe=Y&year=2024'),
+           ('ioz','https://www.blackrock.com/au/products/251852/ishares-core-s-and-p-asx-200-etf/1464253357814.ajax?fileType=csv&fileName=IOZ_holdings&dataType=fund&asOfDate=20241231'),
+           ('stock','https://www.annualreports.com/HostedData/AnnualReportArchive/b/ASX_BHP_2024.pdf'),
+           ('asxpdf','https://www.asx.com.au/markets/trade-our-cash-market/announcements'),
+           ('reports','https://www.listcorp.com/asx/bhp/bhp-group-limited/annual-reports'),
+           ('bhp','https://www.bhp.com/investors/annual-reporting'),
+           ('asxstats','https://www.asx.com.au/about/market-statistics/historical-market-statistics'),
+           ('asxlist','https://www.asx300list.com/'),
+           ('holdings','https://www.blackrock.com/au/products/251852/ishares-core-s-and-p-asx-200-etf')]:
+           try:
+            time.sleep(1)
+            r=requests.get(url,timeout=13)
+            print(name,r.status_code,len(r.content),r.url)
+            if r.content.startswith(b'%PDF'): s='pdf'
+            elif b'<html' not in r.content[:2000].lower():s=r.text[:720]
+            else:
+             soup=BeautifulSoup(r.text,'html.parser')
+             links=[str(a.get('href','')) for a in soup.select('a[href]') if re.search(r'202[345]|historical|annual report|\.csv|\.xls|\.ajax|market cap',a.get_text(' ',strip=True)+' '+a['href'],re.I)]
+             s=' '.join(soup.stripped_strings)[:100]+' '+str(links[:30])
+            print('::notice::'+name+' '+str(r.status_code)+' '+str(len(r.content))+' '+re.sub(r'\s+',' ',s)[:1350])
+           except Exception as e:print('::warning::'+str(e))
