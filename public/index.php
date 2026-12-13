@@ -46,8 +46,8 @@ function directors(string $ticker, string $html): array {
         $inBoard = false;
         foreach ($xpath->query('//h2|//h4') as $node) {
             $label = strtolower($clean($node->textContent));
-            if ($label === 'our board of directors') $inBoard = true;
-            if ($label === 'our executive leadership team') {
+            if (!$rows && $label === 'our board of directors') $inBoard = true;
+            if ($inBoard && $node->tagName === 'h2' && $rows) {
                 $inBoard = false;
                 break;
             }
