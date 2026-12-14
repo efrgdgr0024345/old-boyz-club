@@ -234,11 +234,14 @@ final class RemoteRead {
         if ($payload!==null) curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$payload]);
         $raw=curl_exec($curl);
         $status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
+        $decoded=is_string($raw) ? json_decode($raw,true) : null;
         if ($raw===false || $status===0) throw new RuntimeException('The reader could not be reached.');
         if ($status===401 || $status===403) throw new RuntimeException('The reader refused the token.',$status);
         if ($status===429) throw new RuntimeException('The reader asked to wait.',429);
+        if (is_array($decoded) && isset($decoded['error']) && is_string($decoded['error'])) {
+            throw new RuntimeException(self::safe($decoded['error']));
+        }
         if ($status>=400) throw new RuntimeException('The reader returned HTTP '.$status.'.');
-        $decoded=json_decode($raw,true);
         if (!is_array($decoded)) throw new RuntimeException('The reader returned an unexpected answer.');
         return $decoded;
     }

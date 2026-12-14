@@ -38,6 +38,9 @@ def main(args):
 
 def read(args):
     secret = os.environ.get("OBC_READER_SECRET", "")
+    if not isinstance(secret, str) or secret == "":
+        stored = args.get("OBC_READER_SECRET", "")
+        secret = stored if isinstance(stored, str) else ""
     given = args.get("secret", "")
     if not secret or not isinstance(given, str) or not compare_digest(given, secret):
         raise Refuse("The reader secret did not match.")
@@ -53,7 +56,7 @@ def read(args):
         txt = os.path.join(tmp, "report.txt")
         with open(pdf, "wb") as handle:
             handle.write(data)
-        run = subprocess.run([binary, "-raw", "-f", "1", "-l", "450", pdf, txt], capture_output=True, timeout=120)
+        run = subprocess.run([binary, "-raw", "-f", "1", "-l", "450", pdf, txt], capture_output=True, timeout=120, env=reader_env())
         if run.returncode != 0 or not os.path.isfile(txt) or os.path.getsize(txt) > 16_000_000:
             raise Refuse("Could not read PDF text")
         with open(txt, "r", errors="replace") as handle:
@@ -81,7 +84,8 @@ def read(args):
 
 
 def bundled_binary():
-    local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdftotext")
+    here = os.path.dirname(os.path.abspath(__file__))
+    local = os.path.join(here, "pdftotext")
     if os.path.isfile(local):
         os.chmod(local, 0o755)
         return local
@@ -89,6 +93,15 @@ def bundled_binary():
     if found:
         return found
     raise Refuse("pdftotext is not in the function package.")
+
+
+def reader_env():
+    env = os.environ.copy()
+    libdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib")
+    if os.path.isdir(libdir):
+        old = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = libdir + ((":" + old) if old else "")
+    return env
 
 
 def download(url):
