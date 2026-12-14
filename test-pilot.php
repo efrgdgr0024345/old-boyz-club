@@ -18,13 +18,19 @@ try {
 } catch (RuntimeException $ex) { expectPilot(str_contains($ex->getMessage(),'date')); }
 $report='<a href="displayAnnouncement.do?display=pdf&amp;idsId=123">2023 Annual Report</a>';
 expectPilot(str_contains(PilotSource::report('(RIO) 01/01/2024 '.$report,'RIO',2023)['listing'],'123'));
-expectPilot(PilotPace::decision(time(),0,0,time(),23,true)==='ASX collection waits until 7:00 am Sydney time.');
-expectPilot(PilotPace::decision(time(),0,0,time(),6,false)==='ASX collection waits until 7:00 am Sydney time.');
-expectPilot(PilotPace::decision(time()-30,0,0,time(),10,false)==='Waiting three minutes between ASX requests.');
-expectPilot(PilotPace::decision(time()-180,80,0,time(),10,false)==='Daily ASX request limit reached.');
-expectPilot(PilotPace::decision(time()-180,10,20,time(),10,true)==='Daily PDF download limit reached.');
-expectPilot(PilotPace::decision(time()-180,10,20,time(),10,false)===null);
-expectPilot(PilotPace::decision(time()-180,0,0,time(),7,true)===null);
+$today=PilotPace::plan('2026-06-15');
+$yesterday=PilotPace::plan('2026-06-14');
+expectPilot($today!==$yesterday && PilotPace::plan('2026-06-15')===$today);
+expectPilot($today['sleep_start']>=22*60+30 && $today['sleep_start']<24*60 && $today['sleep_minutes']>=270 && $today['sleep_minutes']<=390);
+expectPilot($today['day_pdfs']>=16 && $today['day_pdfs']<=20 && $today['night_pdfs']>=2 && $today['night_pdfs']<=5);
+expectPilot(str_starts_with((string)PilotPace::decision($today['sleep_start']+10,$today,$yesterday,0,100,0,0,0,0,true),'Asleep until '));
+expectPilot(str_starts_with((string)PilotPace::decision(10,$today,$yesterday,0,100,0,0,0,0,false),'Asleep until '));
+expectPilot(str_starts_with((string)PilotPace::decision($today['break1']+5,$today,$yesterday,0,100,0,0,0,0,false),'Day break until '));
+expectPilot(PilotPace::decision(9*60,$today,$yesterday,200,100,0,0,0,0,false)==='Waiting a few minutes.');
+expectPilot(PilotPace::decision(9*60,$today,$yesterday,0,100,80,0,0,0,false)==='Daily ASX request limit reached.');
+expectPilot(PilotPace::decision(22*60,$today,$yesterday,0,100,0,0,$today['night_pdfs'],0,false)==='Night downloads are done until morning.');
+expectPilot(PilotPace::decision(9*60,$today,$yesterday,0,100,0,$today['day_pdfs'],0,0,true)==='Daytime PDF limit reached.');
+expectPilot(PilotPace::decision(9*60,$today,$yesterday,0,100,0,$today['day_pdfs'],0,0,false)===null);
 $table="Board of directors meetings held\nJane Brown 12 12\nAlan Smith 10 12\nJim White 11 12\nLucy Black 10 10\nAndrew Mills 6/6\nRisk Committee 10 10";
 $result=PilotSource::attendance(['',$table]);
 expectPilot($result['page']===2 && count(json_decode($result['people']))===5);

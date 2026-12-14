@@ -121,7 +121,7 @@ function hostReportText(?string $home): string {
     $add('script: '.($script !== '' ? $script : 'unknown'));
     if ($script !== '' && PHP_BINARY !== '') {
         $add('cron: * * * * * '.escapeshellarg(PHP_BINARY).' '.escapeshellarg($script).' --crawl');
-        $add('cron_hours: ASX downloads only 07:00-22:00 Australia/Sydney, 3 minutes apart, 20 PDFs and 80 requests a day');
+        $add('cron_hours: every minute, all day. Each Sydney day picks a different sleep, breaks and download allowance');
     }
 
     $add('');

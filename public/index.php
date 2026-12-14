@@ -324,7 +324,7 @@ function hostReportText(?string $home): string {
     $add('script: '.($script !== '' ? $script : 'unknown'));
     if ($script !== '' && PHP_BINARY !== '') {
         $add('cron: * * * * * '.escapeshellarg(PHP_BINARY).' '.escapeshellarg($script).' --crawl');
-        $add('cron_hours: ASX downloads only 07:00-22:00 Australia/Sydney, 3 minutes apart, 20 PDFs and 80 requests a day');
+        $add('cron_hours: every minute, all day. Each Sydney day picks a different sleep, breaks and download allowance');
     }
 
     $add('');
@@ -1224,11 +1224,53 @@ final class ReportStore {
 }
 
 final class PilotPace {
-    static function decision(int $last, int $requests, int $pdfs, int $now, int $hour, bool $pdf): ?string {
-        if ($hour >= 22 || $hour < 7) return 'ASX collection waits until 7:00 am Sydney time.';
-        if ($last > $now - 180) return 'Waiting three minutes between ASX requests.';
-        if ($requests >= 80) return 'Daily ASX request limit reached.';
-        if ($pdf && $pdfs >= 20) return 'Daily PDF download limit reached.';
+    static function plan(string $day): array {
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$day)) throw new InvalidArgumentException('Bad day');
+        $seed=hexdec(substr(hash('sha256','obc-pace-'.$day),0,8));
+        $roll=static function () use (&$seed): float {
+            $seed=(1103515245*$seed+12345)&0x7fffffff;
+            return $seed/0x7fffffff;
+        };
+        return [
+            'sleep_start'=>22*60+30+(int)($roll()*90),
+            'sleep_minutes'=>270+(int)($roll()*121),
+            'break1'=>10*60+30+(int)($roll()*120),
+            'break1_minutes'=>40+(int)($roll()*61),
+            'break2'=>14*60+(int)($roll()*150),
+            'break2_minutes'=>$roll()<0.3?0:25+(int)($roll()*56),
+            'day_pdfs'=>16+(int)($roll()*5),
+            'night_pdfs'=>2+(int)($roll()*4),
+        ];
+    }
+
+    static function clock(int $minute): string {
+        $minute=(($minute%1440)+1440)%1440;
+        $hour=intdiv($minute,60);
+        $show=$hour%12 ?: 12;
+        return $show.':'.sprintf('%02d',$minute%60).($hour<12?' am':' pm');
+    }
+
+    static function decision(int $minute,array $today,array $yesterday,int $nextAt,int $now,int $requests,int $dayPdfs,int $nightPdfs,int $nightRequests,bool $pdf): ?string {
+        $wake=self::sleeping($minute,$today,$yesterday);
+        if ($wake!==null) return 'Asleep until '.self::clock($wake).' Sydney time.';
+        $night=$minute<7*60 || $minute>=21*60;
+        if (!$night) {
+            foreach ([['break1','break1_minutes'],['break2','break2_minutes']] as [$start,$length]) {
+                if ($minute>=$today[$start] && $minute<$today[$start]+$today[$length]) return 'Day break until '.self::clock($today[$start]+$today[$length]).'.';
+            }
+        }
+        if ($nextAt>$now) return 'Waiting a few minutes.';
+        if ($requests>=80) return 'Daily ASX request limit reached.';
+        if ($night && ($nightPdfs>=$today['night_pdfs'] || $nightRequests>=16)) return 'Night downloads are done until morning.';
+        if (!$night && $pdf && $dayPdfs>=$today['day_pdfs']) return 'Daytime PDF limit reached.';
+        return null;
+    }
+
+    private static function sleeping(int $minute,array $today,array $yesterday): ?int {
+        $spill=$yesterday['sleep_start']+$yesterday['sleep_minutes'];
+        if ($spill>1440 && $minute<$spill-1440) return $spill-1440;
+        $end=$today['sleep_start']+$today['sleep_minutes'];
+        if ($minute>=$today['sleep_start']) return $end;
         return null;
     }
 }
@@ -1251,14 +1293,19 @@ final class Pilot {
             CREATE TABLE IF NOT EXISTS events(
                 year INTEGER,place INTEGER,stage TEXT,status TEXT,reason TEXT,at INTEGER,source TEXT,hash TEXT,bytes INTEGER);
             CREATE TABLE IF NOT EXISTS pace(
-                id INTEGER PRIMARY KEY, last_external INTEGER DEFAULT 0, day TEXT DEFAULT '',
-                external_count INTEGER DEFAULT 0, pdf_count INTEGER DEFAULT 0);
+                id INTEGER PRIMARY KEY, last_external INTEGER DEFAULT 0, next_external INTEGER DEFAULT 0, day TEXT DEFAULT '',
+                external_count INTEGER DEFAULT 0, pdf_count INTEGER DEFAULT 0, day_pdfs INTEGER DEFAULT 0,
+                night_pdfs INTEGER DEFAULT 0, night_requests INTEGER DEFAULT 0);
             INSERT OR IGNORE INTO pace(id) VALUES(1);
         ");
         $names=array_column($this->db->query('PRAGMA table_info(jobs)')->fetchAll(),'name');
         if (!in_array('remote',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN remote TEXT');
         if (!in_array('object',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN object TEXT');
         if (!in_array('archive_after',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN archive_after INTEGER DEFAULT 0');
+        $pace=array_column($this->db->query('PRAGMA table_info(pace)')->fetchAll(),'name');
+        foreach (['next_external'=>'INTEGER DEFAULT 0','day_pdfs'=>'INTEGER DEFAULT 0','night_pdfs'=>'INTEGER DEFAULT 0','night_requests'=>'INTEGER DEFAULT 0'] as $column=>$type) {
+            if (!in_array($column,$pace,true)) $this->db->exec("ALTER TABLE pace ADD COLUMN $column $type");
+        }
         foreach (PilotSource::DATES as $year=>$date) $this->sql("INSERT OR IGNORE INTO jobs(year,place,stage) VALUES(?,0,'ranking')",[$year]);
     }
 
@@ -1303,7 +1350,7 @@ final class Pilot {
                         $this->markPace(true);
                         return;
                     }
-                    if ($why!=='Daily PDF download limit reached.') { $this->paceNote=$why; return; }
+                    if ($why!=='Daytime PDF limit reached.') { $this->paceNote=$why; return; }
                 }
             }
             $job=$this->sql("SELECT * FROM jobs WHERE status='pending' ORDER BY place=0 DESC,year DESC,place LIMIT 1")->fetch();
@@ -1431,28 +1478,41 @@ final class Pilot {
     }
 
     private function paceRow(): array {
-        $row=$this->sql('SELECT * FROM pace WHERE id=1')->fetch() ?: ['last_external'=>0,'day'=>'','external_count'=>0,'pdf_count'=>0];
+        $row=$this->sql('SELECT * FROM pace WHERE id=1')->fetch() ?: ['next_external'=>0,'day'=>'','external_count'=>0,'pdf_count'=>0,'day_pdfs'=>0,'night_pdfs'=>0,'night_requests'=>0];
         $day=(new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney')))->format('Y-m-d');
         if (($row['day'] ?? '')!==$day) {
             $row['day']=$day;
             $row['external_count']=0;
             $row['pdf_count']=0;
+            $row['day_pdfs']=0;
+            $row['night_pdfs']=0;
+            $row['night_requests']=0;
         }
         return $row;
+    }
+
+    private function sydneyMinute(): int {
+        $now=new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney'));
+        return (int)$now->format('G')*60+(int)$now->format('i');
     }
 
     private function blocked(bool $pdf): ?string {
         if (!$this->limitsLive()) return null;
         $row=$this->paceRow();
-        $hour=(int)(new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney')))->format('G');
-        return PilotPace::decision((int)$row['last_external'],(int)$row['external_count'],(int)$row['pdf_count'],time(),$hour,$pdf);
+        $now=new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney'));
+        return PilotPace::decision($this->sydneyMinute(),PilotPace::plan($now->format('Y-m-d')),PilotPace::plan($now->modify('-1 day')->format('Y-m-d')),(int)($row['next_external'] ?? 0),time(),(int)$row['external_count'],(int)($row['day_pdfs'] ?? 0),(int)($row['night_pdfs'] ?? 0),(int)($row['night_requests'] ?? 0),$pdf);
     }
 
     private function markPace(bool $pdf): void {
         if (!$this->limitsLive()) return;
         $row=$this->paceRow();
-        $this->sql('UPDATE pace SET last_external=?, day=?, external_count=?, pdf_count=? WHERE id=1',[
-            time(),$row['day'],(int)$row['external_count']+1,(int)$row['pdf_count']+($pdf?1:0)
+        $minute=$this->sydneyMinute();
+        $night=$minute<7*60 || $minute>=21*60;
+        $gap=random_int(120,360);
+        if (random_int(1,8)===1) $gap+=random_int(600,1200);
+        $this->sql('UPDATE pace SET last_external=?, next_external=?, day=?, external_count=?, pdf_count=?, day_pdfs=?, night_pdfs=?, night_requests=? WHERE id=1',[
+            time(),time()+$gap,$row['day'],(int)$row['external_count']+1,(int)$row['pdf_count']+($pdf?1:0),
+            (int)($row['day_pdfs'] ?? 0)+((!$night && $pdf)?1:0),(int)($row['night_pdfs'] ?? 0)+(($night && $pdf)?1:0),(int)($row['night_requests'] ?? 0)+($night?1:0)
         ]);
     }
 
@@ -1774,8 +1834,8 @@ if ($openYears && $current['status']!=='gap'): ?>
 </aside></div>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
-<p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step and waits at least a second before a transfer. ASX and holdings requests run only from 7:00 am to 10:00 pm Sydney time, at least three minutes apart, with at most 80 requests and 20 PDF downloads a day. The scheduled command may run all night; outside those hours it waits. A 401, 403 or 429 pauses collection for 15 minutes. The 80 MB PDF cap and first 450 pages limit apply. A stored copy is kept in the private Space. The site does not publish a lasting file address.</p>
-<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The command can run overnight. ASX downloads still wait until morning. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table needs Poppler pdftotext here, or the function saved on the Host page. That function downloads the PDF. This server only receives the attendance pages. Interrupted tasks resume on the next step.</p>
+<p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step and waits at least a second before a transfer. The scheduled command stays on all day. Each Sydney day is a new draw: a different long sleep, different daytime breaks, and a different allowance. Most downloads are in the daytime. A few are at night. Nothing runs during the sleep or the breaks. A 401, 403 or 429 pauses collection for 15 minutes. The 80 MB PDF cap and first 450 pages limit apply. A stored copy is kept in the private Space. The site does not publish a lasting file address.</p>
+<p>Start once here. For unattended operation schedule the crawl command every minute under the hosting account. The command can run all night. The program still sleeps for several hours and takes daytime breaks. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table needs Poppler pdftotext here, or the function saved on the Host page. That function downloads the PDF. This server only receives the attendance pages. Interrupted tasks resume on the next step.</p>
 <p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. These scores are independent of the reviewed network. A gap means evidence is missing, never zero directors.</p>
 </details>
 <?php if ($db): ?><details class="c-panel c-history"><summary>Collection history · includes past failures</summary>
