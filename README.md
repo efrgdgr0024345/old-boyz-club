@@ -1,6 +1,6 @@
 # Old Boyz Club
 
-**[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md)
+**[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md) · [Lessons learnt on the cPanel host](LESSONS-LEARNT.md)
 
 ## Automatic collection pilot
 
