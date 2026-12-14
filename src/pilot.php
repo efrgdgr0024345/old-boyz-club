@@ -2,7 +2,11 @@
 declare(strict_types=1);
 
 final class PilotSource {
-    const DATES = [2023=>'20231229',2024=>'20241231',2025=>'20251231'];
+    const DATES = [
+        2010=>'20101231',2011=>'20111230',2012=>'20121231',2013=>'20131231',2014=>'20141231',2015=>'20151231',
+        2016=>'20161230',2017=>'20171229',2018=>'20181231',2019=>'20191231',2020=>'20201231',2021=>'20211231',
+        2022=>'20221230',2023=>'20231229',2024=>'20241231',2025=>'20251231'
+    ];
     const FUND = 'https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf/1478358644060.ajax?fileType=csv&fileName=IOZ_holdings&dataType=fund&asOfDate=';
     const ASX = 'https://www.asx.com.au/asx/v2/statistics/';
     const PDF = '~^https://announcements\.asx\.com\.au/asxpdf/[0-9]{8}/pdf/[a-z0-9]+\.pdf$~D';

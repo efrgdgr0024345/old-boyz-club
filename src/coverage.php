@@ -170,7 +170,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php pageNav('crawler'); ?>
 <main id="coverage">
 <div class="crawl-top"><div><h1>Board coverage</h1>
-<p>ASX pilot · Top 10 year-end IOZ equity holdings · 2023–2025</p></div>
+<p>ASX pilot · Top 10 year-end IOZ equity holdings · 2010–2025</p></div>
 <?php if ($db): ?>
 <form method="post" class="c-action"><a href="?crawler=1&amp;export=1">Export JSON</a><input type="hidden" name="csrf" value="<?=e($csrf)?>">
 <?php if ($until>time()): ?><span>On hold</span><?php elseif ($running): ?><button name="task" value="pause">Pause</button>
@@ -258,7 +258,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <?php if ($current['checked']): ?><small>Last task <?=gmdate('j M Y H:i',$current['checked'])?> UTC</small><?php endif ?>
 <?php if ($current['digest']): ?><details class="c-history"><summary>Document SHA-256</summary><code><?=e($current['digest'])?></code></details><?php endif ?>
 <?php else: ?>
-<h2>Three annual snapshots</h2><p class="c-muted">The crawler validates each file’s date before ranking Australian-listed equities by holding value.</p>
+<h2>Year-end snapshots</h2><p class="c-muted">The crawler validates each file’s date before ranking Australian-listed equities by holding value. Holdings files exist from 2010, the first year-end of this fund. Earlier years are not invented.</p>
 <?php foreach (PilotSource::DATES as $y=>$day): ?>
 <div class="c-profile"><a href="<?=e(PilotSource::FUND.$day)?>"><?=date('j M Y',strtotime($day))?></a><b><?=e($rankings[$y]['status'] ?? 'pending')?></b></div>
 <?php endforeach ?>

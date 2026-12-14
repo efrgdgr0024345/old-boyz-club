@@ -768,7 +768,11 @@ function documentPage(bool $hosted,?string $home,array $boards,bool $saved,strin
 // src/pilot.php
 
 final class PilotSource {
-    const DATES = [2023=>'20231229',2024=>'20241231',2025=>'20251231'];
+    const DATES = [
+        2010=>'20101231',2011=>'20111230',2012=>'20121231',2013=>'20131231',2014=>'20141231',2015=>'20151231',
+        2016=>'20161230',2017=>'20171229',2018=>'20181231',2019=>'20191231',2020=>'20201231',2021=>'20211231',
+        2022=>'20221230',2023=>'20231229',2024=>'20241231',2025=>'20251231'
+    ];
     const FUND = 'https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf/1478358644060.ajax?fileType=csv&fileName=IOZ_holdings&dataType=fund&asOfDate=';
     const ASX = 'https://www.asx.com.au/asx/v2/statistics/';
     const PDF = '~^https://announcements\.asx\.com\.au/asxpdf/[0-9]{8}/pdf/[a-z0-9]+\.pdf$~D';
@@ -1738,7 +1742,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php pageNav('crawler'); ?>
 <main id="coverage">
 <div class="crawl-top"><div><h1>Board coverage</h1>
-<p>ASX pilot · Top 10 year-end IOZ equity holdings · 2023–2025</p></div>
+<p>ASX pilot · Top 10 year-end IOZ equity holdings · 2010–2025</p></div>
 <?php if ($db): ?>
 <form method="post" class="c-action"><a href="?crawler=1&amp;export=1">Export JSON</a><input type="hidden" name="csrf" value="<?=e($csrf)?>">
 <?php if ($until>time()): ?><span>On hold</span><?php elseif ($running): ?><button name="task" value="pause">Pause</button>
@@ -1826,7 +1830,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <?php if ($current['checked']): ?><small>Last task <?=gmdate('j M Y H:i',$current['checked'])?> UTC</small><?php endif ?>
 <?php if ($current['digest']): ?><details class="c-history"><summary>Document SHA-256</summary><code><?=e($current['digest'])?></code></details><?php endif ?>
 <?php else: ?>
-<h2>Three annual snapshots</h2><p class="c-muted">The crawler validates each file’s date before ranking Australian-listed equities by holding value.</p>
+<h2>Year-end snapshots</h2><p class="c-muted">The crawler validates each file’s date before ranking Australian-listed equities by holding value. Holdings files exist from 2010, the first year-end of this fund. Earlier years are not invented.</p>
 <?php foreach (PilotSource::DATES as $y=>$day): ?>
 <div class="c-profile"><a href="<?=e(PilotSource::FUND.$day)?>"><?=date('j M Y',strtotime($day))?></a><b><?=e($rankings[$y]['status'] ?? 'pending')?></b></div>
 <?php endforeach ?>

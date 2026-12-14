@@ -43,7 +43,7 @@ try {
     $requests=[];
     $pilot=new Pilot($home,function($url,$file) use (&$requests) {
         $requests[]=$url;
-        if (count($requests)===4) throw new RuntimeException('Source returned HTTP 429',429);
+        if (count($requests)===count(PilotSource::DATES)+1) throw new RuntimeException('Source returned HTTP 429',429);
         file_put_contents($file,str_starts_with($url,PilotSource::FUND) ? holdings(substr($url,-8)) : 'No results');
     });
     $pilot->command('start');
@@ -52,17 +52,19 @@ try {
     $pilot->command('step');
     expectPilot(count($requests)===1 && $pilot->jobs()[1]['symbol']==='A259');
     $pilot->command('start');
-    for ($i=0;$i<3;$i++) $pilot->command('step');
+    for ($i=0;$i<count(PilotSource::DATES);$i++) $pilot->command('step');
     $pilot->command('retry');
-    expectPilot($pilot->state()==='paused' && count($pilot->jobs())===33);
+    $years=count(PilotSource::DATES);
+    $queued=$years*11;
+    expectPilot($pilot->state()==='paused' && count($pilot->jobs())===$queued);
     $pilot->sql('UPDATE run SET pause_until=0');
     $pilot->command('start');
-    for ($i=0;$i<35;$i++) $pilot->command('step');
-    expectPilot($pilot->state()==='finished' && count($requests)===33);
-    expectPilot($pilot->sql("SELECT COUNT(*) FROM jobs WHERE status='gap'")->fetchColumn()===30);
+    for ($i=0;$i<$queued+2;$i++) $pilot->command('step');
+    expectPilot($pilot->state()==='finished' && count($requests)===$queued);
+    expectPilot($pilot->sql("SELECT COUNT(*) FROM jobs WHERE status='gap'")->fetchColumn()===$years*10);
     $pilot->command('retry');
     $pilot->command('step');
-    expectPilot($requests[33]===$requests[3] && $pilot->sql('SELECT COUNT(*) FROM events')->fetchColumn()===34);
+    expectPilot($requests[$queued]===$requests[$years] && $pilot->sql('SELECT COUNT(*) FROM events')->fetchColumn()===$queued+1);
     expectPilot(!glob($home.'/pilot-*'));
     $pilot->sql("UPDATE jobs SET status='found',stage='extract',pdf=?,people=?,page=2,digest=? WHERE year=2025 AND place=1",
         ['https://announcements.asx.com.au/asxpdf/20250101/pdf/report.pdf',$result['people'],str_repeat('a',64)]);
