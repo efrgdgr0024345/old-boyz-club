@@ -37,7 +37,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
                 $notice = 'Storage settings removed. Files already stored stay in the Space until you delete them there.';
             } elseif (isset($_POST['save_space'])) {
                 ReportStore::save($home, (string) ($_POST['bucket'] ?? ''), (string) ($_POST['region'] ?? ''), (string) ($_POST['access_key'] ?? ''), (string) ($_POST['space_secret'] ?? ''));
-                $notice = 'Storage saved in the private directory. The access key is not shown in the report.';
+                $notice = 'Storage saved. The secret is not shown again. The bucket, region and access key are shown below.';
             }
         } catch (RuntimeException $error) {
             $problem = $error->getMessage();
@@ -73,15 +73,20 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         }
         $space = ReportStore::status($home);
         echo '<form method="post" action="?host=1"><h2>Report storage</h2>';
-        echo '<p>'.($space ? 'A private Space is configured for '.$space['bucket'].' in '.$space['region'].'.' : 'No report storage is configured.').' Annual reports are stored there. A download link is created only when someone clicks, and it stops working after one minute. The access key stays in the private directory.</p>';
+        if ($space) {
+            echo '<p><b>Saved.</b> Bucket '.htmlspecialchars($space['bucket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').', region '.htmlspecialchars($space['region'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').', access key '.htmlspecialchars($space['key'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'. The secret stays in the private directory and is not shown again.</p>';
+            echo '<p>To replace it, enter the new access key and secret below, then Save storage. To remove it from this website, use Delete storage settings. Files already in the Space are not deleted.</p>';
+        } else {
+            echo '<p>No report storage is configured. Annual reports are stored in a private Space. A download link is created only when someone clicks, and it stops working after one minute.</p>';
+        }
         echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
-        echo '<p><label>Bucket<br><input name="bucket" required pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" size="32" autocomplete="off" value="sjhd8w82"></label></p>';
-        echo '<p><label>Region<br><input name="region" required pattern="atl1|ams3|blr1|fra1|lon1|nyc3|sfo2|sfo3|sgp1|syd1|tor1" size="12" autocomplete="off" value="syd1"></label></p>';
-        echo '<p><label>Access key<br><input name="access_key" required pattern="DO[A-Z0-9]{18}" size="28" autocomplete="off"></label></p>';
-        echo '<p><label>Secret<br><input name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" size="48" autocomplete="off"></label></p>';
+        echo '<p><label>Bucket<br><input name="bucket" required pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" size="32" autocomplete="off" value="'.htmlspecialchars($space['bucket'] ?? 'sjhd8w82', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
+        echo '<p><label>Region<br><input name="region" required pattern="atl1|ams3|blr1|fra1|lon1|nyc3|sfo2|sfo3|sgp1|syd1|tor1" size="12" autocomplete="off" value="'.htmlspecialchars($space['region'] ?? 'syd1', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
+        echo '<p><label>Access key<br><input name="access_key" required pattern="DO[A-Z0-9]{18}" size="28" autocomplete="off" value="'.htmlspecialchars($space['key'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
+        echo '<p><label>Secret<br><input name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" size="48" autocomplete="off" placeholder="Not shown. Paste a new secret to replace it."></label></p>';
         echo '<p><button name="save_space" value="1">Save storage</button></p></form>';
         if ($space) {
-            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_space" value="1">Remove storage settings</button></form>';
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_space" value="1">Delete storage settings</button></form>';
         }
     }
     echo '<p><a href="?host=1&copy=1">Plain text</a></p>';

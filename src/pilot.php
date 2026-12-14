@@ -311,7 +311,7 @@ final class ReportStore {
 
     static function status(string $home): ?array {
         $config=self::load($home);
-        return $config ? ['bucket'=>$config['bucket'],'region'=>$config['region']] : null;
+        return $config ? ['bucket'=>$config['bucket'],'region'=>$config['region'],'key'=>$config['key']] : null;
     }
 
     static function save(string $home,string $bucket,string $region,string $key,string $secret): void {

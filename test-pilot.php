@@ -97,7 +97,7 @@ try {
     try {
         $secret=str_repeat('a',43);
         ReportStore::save($storeHome,'sjhd8w82','syd1','DOAAAAAAAAAAAAAAAAAA',$secret);
-        expectPilot(ReportStore::configured($storeHome) && ReportStore::status($storeHome)['bucket']==='sjhd8w82');
+        expectPilot(ReportStore::configured($storeHome) && ReportStore::status($storeHome)['key']==='DOAAAAAAAAAAAAAAAAAA' && !array_key_exists('secret', ReportStore::status($storeHome)));
         try {
             ReportStore::save($storeHome,'Bad','syd1','DOAAAAAAAAAAAAAAAAAA',$secret);
             expectPilot(false);
