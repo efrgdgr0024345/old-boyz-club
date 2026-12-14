@@ -457,7 +457,18 @@ final class ReportStore {
     }
 }
 
+final class PilotPace {
+    static function decision(int $last, int $requests, int $pdfs, int $now, int $hour, bool $pdf): ?string {
+        if ($hour >= 22 || $hour < 7) return 'ASX collection waits until 7:00 am Sydney time.';
+        if ($last > $now - 180) return 'Waiting three minutes between ASX requests.';
+        if ($requests >= 80) return 'Daily ASX request limit reached.';
+        if ($pdf && $pdfs >= 20) return 'Daily PDF download limit reached.';
+        return null;
+    }
+}
+
 final class Pilot {
+    public string $paceNote = '';
     public PDO $db;
     public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null) {
         if (is_link($home.'/coverage.sqlite') || is_link($home.'/coverage.lock')) throw new RuntimeException('Unsafe crawler storage');
@@ -473,6 +484,10 @@ final class Pilot {
                 PRIMARY KEY(year,place), UNIQUE(year,symbol));
             CREATE TABLE IF NOT EXISTS events(
                 year INTEGER,place INTEGER,stage TEXT,status TEXT,reason TEXT,at INTEGER,source TEXT,hash TEXT,bytes INTEGER);
+            CREATE TABLE IF NOT EXISTS pace(
+                id INTEGER PRIMARY KEY, last_external INTEGER DEFAULT 0, day TEXT DEFAULT '',
+                external_count INTEGER DEFAULT 0, pdf_count INTEGER DEFAULT 0);
+            INSERT OR IGNORE INTO pace(id) VALUES(1);
         ");
         $names=array_column($this->db->query('PRAGMA table_info(jobs)')->fetchAll(),'name');
         if (!in_array('remote',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN remote TEXT');
@@ -513,13 +528,26 @@ final class Pilot {
                 return;
             }
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
-            $held=$this->canStore() ? $this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch() : false;
-            if ($held) {
-                $this->storeFinished($held);
-                return;
+            if ($this->canStore()) {
+                $held=$this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch();
+                if ($held) {
+                    $why=$this->blocked(true);
+                    if ($why===null) {
+                        $this->storeFinished($held);
+                        $this->markPace(true);
+                        return;
+                    }
+                    if ($why!=='Daily PDF download limit reached.') { $this->paceNote=$why; return; }
+                }
             }
             $job=$this->sql("SELECT * FROM jobs WHERE status='pending' ORDER BY place=0 DESC,year DESC,place LIMIT 1")->fetch();
-            if ($job) $this->process($job);
+            if ($job) {
+                $pdf=in_array($job['stage'],['archive','extract'],true);
+                $why=$this->blocked($pdf);
+                if ($why!==null) { $this->paceNote=$why; return; }
+                $this->markPace($pdf);
+                $this->process($job);
+            }
             if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status IN ('pending','running')")->fetchColumn()) {
                 $this->sql("UPDATE run SET state='finished'");
             }
@@ -630,6 +658,36 @@ final class Pilot {
             $this->sql('INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)',[$year,$place,$stage,$status,$reason,time(),$url,$hash,$size]);
             $this->db->commit();
         } catch(Throwable $error) { $this->db->rollBack(); throw $error; }
+    }
+
+    private function limitsLive(): bool {
+        return $this->transfer===[PilotSource::class,'fetch'];
+    }
+
+    private function paceRow(): array {
+        $row=$this->sql('SELECT * FROM pace WHERE id=1')->fetch() ?: ['last_external'=>0,'day'=>'','external_count'=>0,'pdf_count'=>0];
+        $day=(new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney')))->format('Y-m-d');
+        if (($row['day'] ?? '')!==$day) {
+            $row['day']=$day;
+            $row['external_count']=0;
+            $row['pdf_count']=0;
+        }
+        return $row;
+    }
+
+    private function blocked(bool $pdf): ?string {
+        if (!$this->limitsLive()) return null;
+        $row=$this->paceRow();
+        $hour=(int)(new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney')))->format('G');
+        return PilotPace::decision((int)$row['last_external'],(int)$row['external_count'],(int)$row['pdf_count'],time(),$hour,$pdf);
+    }
+
+    private function markPace(bool $pdf): void {
+        if (!$this->limitsLive()) return;
+        $row=$this->paceRow();
+        $this->sql('UPDATE pace SET last_external=?, day=?, external_count=?, pdf_count=? WHERE id=1',[
+            time(),$row['day'],(int)$row['external_count']+1,(int)$row['pdf_count']+($pdf?1:0)
+        ]);
     }
 
     private function canStore(): bool {

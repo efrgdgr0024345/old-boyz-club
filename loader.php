@@ -1345,7 +1345,7 @@ if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === '--crawl') {
     $pilot=new Pilot($home);
     // Only advance a run explicitly started on the signed-in Crawler page.
     $pilot->command('step');
-    echo $pilot->state()."\n";
+    echo $pilot->state().($pilot->paceNote!==''?' · '.$pilot->paceNote:'')."\n";
     exit;
 }
 

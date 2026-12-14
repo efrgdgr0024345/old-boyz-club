@@ -324,6 +324,7 @@ function hostReportText(?string $home): string {
     $add('script: '.($script !== '' ? $script : 'unknown'));
     if ($script !== '' && PHP_BINARY !== '') {
         $add('cron: * * * * * '.escapeshellarg(PHP_BINARY).' '.escapeshellarg($script).' --crawl');
+        $add('cron_hours: ASX downloads only 07:00-22:00 Australia/Sydney, 3 minutes apart, 20 PDFs and 80 requests a day');
     }
 
     $add('');
@@ -1222,7 +1223,18 @@ final class ReportStore {
     }
 }
 
+final class PilotPace {
+    static function decision(int $last, int $requests, int $pdfs, int $now, int $hour, bool $pdf): ?string {
+        if ($hour >= 22 || $hour < 7) return 'ASX collection waits until 7:00 am Sydney time.';
+        if ($last > $now - 180) return 'Waiting three minutes between ASX requests.';
+        if ($requests >= 80) return 'Daily ASX request limit reached.';
+        if ($pdf && $pdfs >= 20) return 'Daily PDF download limit reached.';
+        return null;
+    }
+}
+
 final class Pilot {
+    public string $paceNote = '';
     public PDO $db;
     public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null) {
         if (is_link($home.'/coverage.sqlite') || is_link($home.'/coverage.lock')) throw new RuntimeException('Unsafe crawler storage');
@@ -1238,6 +1250,10 @@ final class Pilot {
                 PRIMARY KEY(year,place), UNIQUE(year,symbol));
             CREATE TABLE IF NOT EXISTS events(
                 year INTEGER,place INTEGER,stage TEXT,status TEXT,reason TEXT,at INTEGER,source TEXT,hash TEXT,bytes INTEGER);
+            CREATE TABLE IF NOT EXISTS pace(
+                id INTEGER PRIMARY KEY, last_external INTEGER DEFAULT 0, day TEXT DEFAULT '',
+                external_count INTEGER DEFAULT 0, pdf_count INTEGER DEFAULT 0);
+            INSERT OR IGNORE INTO pace(id) VALUES(1);
         ");
         $names=array_column($this->db->query('PRAGMA table_info(jobs)')->fetchAll(),'name');
         if (!in_array('remote',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN remote TEXT');
@@ -1278,13 +1294,26 @@ final class Pilot {
                 return;
             }
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
-            $held=$this->canStore() ? $this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch() : false;
-            if ($held) {
-                $this->storeFinished($held);
-                return;
+            if ($this->canStore()) {
+                $held=$this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch();
+                if ($held) {
+                    $why=$this->blocked(true);
+                    if ($why===null) {
+                        $this->storeFinished($held);
+                        $this->markPace(true);
+                        return;
+                    }
+                    if ($why!=='Daily PDF download limit reached.') { $this->paceNote=$why; return; }
+                }
             }
             $job=$this->sql("SELECT * FROM jobs WHERE status='pending' ORDER BY place=0 DESC,year DESC,place LIMIT 1")->fetch();
-            if ($job) $this->process($job);
+            if ($job) {
+                $pdf=in_array($job['stage'],['archive','extract'],true);
+                $why=$this->blocked($pdf);
+                if ($why!==null) { $this->paceNote=$why; return; }
+                $this->markPace($pdf);
+                $this->process($job);
+            }
             if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status IN ('pending','running')")->fetchColumn()) {
                 $this->sql("UPDATE run SET state='finished'");
             }
@@ -1395,6 +1424,36 @@ final class Pilot {
             $this->sql('INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)',[$year,$place,$stage,$status,$reason,time(),$url,$hash,$size]);
             $this->db->commit();
         } catch(Throwable $error) { $this->db->rollBack(); throw $error; }
+    }
+
+    private function limitsLive(): bool {
+        return $this->transfer===[PilotSource::class,'fetch'];
+    }
+
+    private function paceRow(): array {
+        $row=$this->sql('SELECT * FROM pace WHERE id=1')->fetch() ?: ['last_external'=>0,'day'=>'','external_count'=>0,'pdf_count'=>0];
+        $day=(new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney')))->format('Y-m-d');
+        if (($row['day'] ?? '')!==$day) {
+            $row['day']=$day;
+            $row['external_count']=0;
+            $row['pdf_count']=0;
+        }
+        return $row;
+    }
+
+    private function blocked(bool $pdf): ?string {
+        if (!$this->limitsLive()) return null;
+        $row=$this->paceRow();
+        $hour=(int)(new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney')))->format('G');
+        return PilotPace::decision((int)$row['last_external'],(int)$row['external_count'],(int)$row['pdf_count'],time(),$hour,$pdf);
+    }
+
+    private function markPace(bool $pdf): void {
+        if (!$this->limitsLive()) return;
+        $row=$this->paceRow();
+        $this->sql('UPDATE pace SET last_external=?, day=?, external_count=?, pdf_count=? WHERE id=1',[
+            time(),$row['day'],(int)$row['external_count']+1,(int)$row['pdf_count']+($pdf?1:0)
+        ]);
     }
 
     private function canStore(): bool {
@@ -1715,8 +1774,8 @@ if ($openYears && $current['status']!=='gap'): ?>
 </aside></div>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
-<p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step, waits at least a second before transfers and pauses on HTTP 401, 403 or 429. The 80 MB PDF cap and first 450 pages limit apply. A stored copy is kept in the private Space. The site does not publish a lasting file address.</p>
-<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table needs Poppler pdftotext here, or the function saved on the Host page. That function downloads the PDF. This server only receives the attendance pages. Interrupted tasks resume on the next step.</p>
+<p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step and waits at least a second before a transfer. ASX and holdings requests run only from 7:00 am to 10:00 pm Sydney time, at least three minutes apart, with at most 80 requests and 20 PDF downloads a day. The scheduled command may run all night; outside those hours it waits. A 401, 403 or 429 pauses collection for 15 minutes. The 80 MB PDF cap and first 450 pages limit apply. A stored copy is kept in the private Space. The site does not publish a lasting file address.</p>
+<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The command can run overnight. ASX downloads still wait until morning. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table needs Poppler pdftotext here, or the function saved on the Host page. That function downloads the PDF. This server only receives the attendance pages. Interrupted tasks resume on the next step.</p>
 <p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. These scores are independent of the reviewed network. A gap means evidence is missing, never zero directors.</p>
 </details>
 <?php if ($db): ?><details class="c-panel c-history"><summary>Collection history · includes past failures</summary>
