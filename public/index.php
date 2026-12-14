@@ -321,7 +321,7 @@ function hostReportText(?string $home): string {
     if ($binary !== null && function_exists('proc_open') && function_exists('proc_close')) {
         $add('  version: '.hostPdfVersion($binary));
     } elseif ($binary === null) {
-        $warn[] = 'pdftotext is not installed. Document links still work. Names cannot be read from PDFs.';
+        $warn[] = 'pdftotext is not installed. Reviewed 2024 reports can still be checked by checksum. Names in a new annual report cannot be read.';
     }
 
     $add('');
@@ -577,15 +577,19 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
     try {
         if (savedReport($home,$code)) return "$company · Reused $expected verified profiles without downloading or parsing.";
         $binary = pdfReader();
-        if (!$binary) throw new RuntimeException('PDF processing requires Poppler pdftotext and PHP proc_open on this host.');
         $progress(1,$company,'Downloading 2024 report');
         sleep(1);
         downloadReport($code,$file,$progress);
         $progress(1,$company,number_format(filesize($file)/1000000,1).' MB downloaded');
         $progress(2,'Verify PDF','Checking SHA-256 against the pinned report');
         if (hash_file('sha256',$file)!==$hash) throw new RuntimeException('Report checksum changed. Import stopped.');
-        $progress(3,'Extract profiles',"Reading PDF pages {$first}–{$last}");
-        $rows = profiles($code,$file,$file.'.txt',$binary);
+        if ($binary) {
+            $progress(3,'Extract profiles',"Reading PDF pages {$first}–{$last}");
+            $rows = profiles($code,$file,$file.'.txt',$binary);
+        } else {
+            $progress(3,'Reviewed report','Checksum matched. Names are kept from the review because this host cannot re-read PDF text.');
+            $rows = reviewedRows($company,$expected,$snapshot);
+        }
         $progress(4,'Compare records','Checking names, roles, dates and page references');
         $matches = [];
         foreach ($snapshot as $record) {
@@ -600,11 +604,36 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
         ObcInstaller::jsonFile($home.'/report-'.$code.'.json',compact('rows','hash')+[
             'version'=>REPORT_VERSION,'checked'=>time(),'digest'=>hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR))
         ]);
-        return "$company · $expected profiles verified. Experience excerpts are available in the 2024 archive.";
+        return $binary
+            ? "$company · $expected profiles verified. Experience excerpts are available in the 2024 archive."
+            : "$company · $expected profiles kept. The PDF checksum matched the reviewed report. Experience excerpts were not re-read.";
     } finally {
         foreach ([$file,$file.'.txt'] as $path) if (is_file($path)) unlink($path);
         fclose($lock);
     }
+}
+
+function reviewedRows(string $company, int $expected, array $snapshot): array {
+    $rows = [];
+    foreach ($snapshot as $record) {
+        if (($record['company'] ?? '') !== $company || !empty($record['ticker'])) continue;
+        $row = [
+            'company' => $record['company'],
+            'name' => $record['name'],
+            'role' => $record['role'],
+            'appointed' => $record['appointed'],
+            'detail' => $record['detail'] ?? '',
+            'page' => $record['page'],
+            'year' => $record['year'] ?? 2024,
+            'source' => $record['source'],
+        ];
+        if (!empty($record['age_observations']) && is_array($record['age_observations'])) {
+            $row['age_observations'] = $record['age_observations'];
+        }
+        $rows[] = $row;
+    }
+    if (count($rows) !== $expected) throw new RuntimeException('Reviewed snapshot does not match this report.');
+    return $rows;
 }
 
 function documentPage(bool $hosted,?string $home,array $boards,bool $saved,string $nonce,?string $token,string $notice,array $steps): void {
@@ -638,15 +667,15 @@ function documentPage(bool $hosted,?string $home,array $boards,bool $saved,strin
 <section class="doc-panel">
 <div class="doc-tag">Historical records · 2024</div>
 <h2>Annual reports</h2>
-<p>Choose a report to download temporarily, verify its SHA-256 and extract selected pages. Matching profiles gain experience excerpts in the archive. This preserves the reviewed network and deletes the temporary PDF and text.</p>
-<?php if ($hosted && !pdfReader()): ?><p role="alert">PDF processing is unavailable here. The host needs Poppler pdftotext and PHP proc_open. Board refreshes and source links remain available.</p><?php endif ?>
+<p>Choose a report to download temporarily and verify its SHA-256. When Poppler is installed, selected pages are read and matching profiles gain experience excerpts. Without it, a checksum match keeps the names already reviewed, and a different file is refused. The temporary PDF is deleted either way.</p>
+<?php if ($hosted && !pdfReader()): ?><p role="alert">This host has no Poppler pdftotext, so it cannot re-read a PDF. The download still checks the file. A matching checksum keeps the reviewed names.</p><?php endif ?>
 <?php foreach (REPORTS as $code=>[$company,$first,$last,$expected]):
     $data = $hosted ? savedReport($home,$code) : null; ?>
 <div class="doc-row"><div><b><?=e($company)?></b><span>Pages <?=$first?>–<?=$last?> · <?=$expected?> profiles · <?=$data?'Processed on host '.gmdate('j M Y H:i',$data['checked']).' UTC':'Release snapshot'?></span></div>
 <a href="<?=e(MIRROR.$code.'_2024.pdf')?>" target="_blank" rel="noreferrer">Source PDF ↗</a>
 <?php if ($data): ?><a href="?archive=1&amp;company=<?=rawurlencode($company)?>">View extracts →</a>
-<?php elseif ($hosted && pdfReader()): ?>
-<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button>Download &amp; process</button></form>
+<?php elseif ($hosted): ?>
+<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button><?=pdfReader() ? 'Download & process' : 'Download & check'?></button></form>
 <?php endif ?></div>
 <?php endforeach ?>
 <div class="doc-row"><div><b>Macquarie Bank / Group</b><span>Manually reviewed sample · No automated parser</span></div>
@@ -903,7 +932,7 @@ final class Pilot {
             if ($stage==='extract' && $this->sql("SELECT 1 FROM jobs WHERE pdf=? AND digest IS NOT NULL AND (year!=? OR place!=?)",[$url,$year,$place])->fetchColumn()) {
                 throw new RuntimeException('PDF already retrieved for another company or year. Check the source.');
             }
-            if ($stage==='extract' && !pdfReader()) throw new RuntimeException('PDF linked. Poppler pdftotext and PHP proc_open are required for extraction.');
+            if ($stage==='extract' && !pdfReader()) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
             ($this->transfer)($url,$file);
             $size=filesize($file);
             $hash=hash_file('sha256',$file);
@@ -1123,7 +1152,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <progress max="30" value="<?=$found+$gaps?>" aria-label="Company-years checked"></progress></div>
 </div>
 <?php if (!$db): ?><p class="c-warning"><?=$home?'Enable PHP pdo_sqlite to store crawl results.':'Use the signed-in loader to start collection.'?></p><?php endif ?>
-<?php if ($db && !pdfReader()): ?><p class="c-warning">PDF links can still be collected. To extract names, enable PHP proc_open and install Poppler pdftotext.</p><?php endif ?>
+<?php if ($db && !pdfReader()): ?><p class="c-warning">PDF links can still be collected. Reading names out of a new annual report needs Poppler pdftotext, which this host does not have. The link is kept and the step is recorded as a gap.</p><?php endif ?>
 <?php if ($until>time()): ?><p class="c-warning">The source refused a request. Collection is on hold until at least <?=gmdate('H:i:s',$until)?> UTC. Check the provider’s access terms before resuming.</p><?php endif ?>
 <?php if ($running): ?><p class="c-muted">Keep this page open for browser processing. A configured cron worker can continue after you leave. <noscript>JavaScript is off. Configure the cron worker to continue.</noscript></p><?php endif ?>
 <?php foreach ($rankings as $r): if ($r['status']==='gap'): ?>
@@ -1199,7 +1228,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
 <p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step, waits at least a second before transfers and pauses on HTTP 401, 403 or 429. The 80 MB PDF cap and first 450 pages limit apply. No PDF is retained.</p>
-<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The worker respects Pause. Requires PHP pdo_sqlite, DOM, cURL and Poppler pdftotext. Interrupted tasks resume on the next step.</p>
+<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table also needs Poppler pdftotext. Interrupted tasks resume on the next step.</p>
 <p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. These scores are independent of the reviewed network. A gap means evidence is missing, never zero directors.</p>
 </details>
 <?php if ($db): ?><details class="c-panel c-history"><summary>Collection history · includes past failures</summary>

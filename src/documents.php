@@ -52,15 +52,19 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
     try {
         if (savedReport($home,$code)) return "$company · Reused $expected verified profiles without downloading or parsing.";
         $binary = pdfReader();
-        if (!$binary) throw new RuntimeException('PDF processing requires Poppler pdftotext and PHP proc_open on this host.');
         $progress(1,$company,'Downloading 2024 report');
         sleep(1);
         downloadReport($code,$file,$progress);
         $progress(1,$company,number_format(filesize($file)/1000000,1).' MB downloaded');
         $progress(2,'Verify PDF','Checking SHA-256 against the pinned report');
         if (hash_file('sha256',$file)!==$hash) throw new RuntimeException('Report checksum changed. Import stopped.');
-        $progress(3,'Extract profiles',"Reading PDF pages {$first}–{$last}");
-        $rows = profiles($code,$file,$file.'.txt',$binary);
+        if ($binary) {
+            $progress(3,'Extract profiles',"Reading PDF pages {$first}–{$last}");
+            $rows = profiles($code,$file,$file.'.txt',$binary);
+        } else {
+            $progress(3,'Reviewed report','Checksum matched. Names are kept from the review because this host cannot re-read PDF text.');
+            $rows = reviewedRows($company,$expected,$snapshot);
+        }
         $progress(4,'Compare records','Checking names, roles, dates and page references');
         $matches = [];
         foreach ($snapshot as $record) {
@@ -75,11 +79,36 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
         ObcInstaller::jsonFile($home.'/report-'.$code.'.json',compact('rows','hash')+[
             'version'=>REPORT_VERSION,'checked'=>time(),'digest'=>hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR))
         ]);
-        return "$company · $expected profiles verified. Experience excerpts are available in the 2024 archive.";
+        return $binary
+            ? "$company · $expected profiles verified. Experience excerpts are available in the 2024 archive."
+            : "$company · $expected profiles kept. The PDF checksum matched the reviewed report. Experience excerpts were not re-read.";
     } finally {
         foreach ([$file,$file.'.txt'] as $path) if (is_file($path)) unlink($path);
         fclose($lock);
     }
+}
+
+function reviewedRows(string $company, int $expected, array $snapshot): array {
+    $rows = [];
+    foreach ($snapshot as $record) {
+        if (($record['company'] ?? '') !== $company || !empty($record['ticker'])) continue;
+        $row = [
+            'company' => $record['company'],
+            'name' => $record['name'],
+            'role' => $record['role'],
+            'appointed' => $record['appointed'],
+            'detail' => $record['detail'] ?? '',
+            'page' => $record['page'],
+            'year' => $record['year'] ?? 2024,
+            'source' => $record['source'],
+        ];
+        if (!empty($record['age_observations']) && is_array($record['age_observations'])) {
+            $row['age_observations'] = $record['age_observations'];
+        }
+        $rows[] = $row;
+    }
+    if (count($rows) !== $expected) throw new RuntimeException('Reviewed snapshot does not match this report.');
+    return $rows;
 }
 
 function documentPage(bool $hosted,?string $home,array $boards,bool $saved,string $nonce,?string $token,string $notice,array $steps): void {
@@ -113,15 +142,15 @@ function documentPage(bool $hosted,?string $home,array $boards,bool $saved,strin
 <section class="doc-panel">
 <div class="doc-tag">Historical records · 2024</div>
 <h2>Annual reports</h2>
-<p>Choose a report to download temporarily, verify its SHA-256 and extract selected pages. Matching profiles gain experience excerpts in the archive. This preserves the reviewed network and deletes the temporary PDF and text.</p>
-<?php if ($hosted && !pdfReader()): ?><p role="alert">PDF processing is unavailable here. The host needs Poppler pdftotext and PHP proc_open. Board refreshes and source links remain available.</p><?php endif ?>
+<p>Choose a report to download temporarily and verify its SHA-256. When Poppler is installed, selected pages are read and matching profiles gain experience excerpts. Without it, a checksum match keeps the names already reviewed, and a different file is refused. The temporary PDF is deleted either way.</p>
+<?php if ($hosted && !pdfReader()): ?><p role="alert">This host has no Poppler pdftotext, so it cannot re-read a PDF. The download still checks the file. A matching checksum keeps the reviewed names.</p><?php endif ?>
 <?php foreach (REPORTS as $code=>[$company,$first,$last,$expected]):
     $data = $hosted ? savedReport($home,$code) : null; ?>
 <div class="doc-row"><div><b><?=e($company)?></b><span>Pages <?=$first?>–<?=$last?> · <?=$expected?> profiles · <?=$data?'Processed on host '.gmdate('j M Y H:i',$data['checked']).' UTC':'Release snapshot'?></span></div>
 <a href="<?=e(MIRROR.$code.'_2024.pdf')?>" target="_blank" rel="noreferrer">Source PDF ↗</a>
 <?php if ($data): ?><a href="?archive=1&amp;company=<?=rawurlencode($company)?>">View extracts →</a>
-<?php elseif ($hosted && pdfReader()): ?>
-<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button>Download &amp; process</button></form>
+<?php elseif ($hosted): ?>
+<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button><?=pdfReader() ? 'Download & process' : 'Download & check'?></button></form>
 <?php endif ?></div>
 <?php endforeach ?>
 <div class="doc-row"><div><b>Macquarie Bank / Group</b><span>Manually reviewed sample · No automated parser</span></div>

@@ -22,7 +22,7 @@ Both PHP environments need PDO SQLite, DOM and cURL. For extraction, enable proc
 
 Open **[Documents](documents.png)** at `loader.php?documents=1` to refresh the live boards or process a supported 2024 report. The initial data comes from the bundled `snapshot.json`. Each report action downloads one pinned PDF to private temporary storage, verifies it, checks the extracted records against the release and saves profile excerpts for the archive. Previously processed documents are reused. Macquarie is a manually reviewed sample.
 
-The optional web PDF importer needs outbound HTTPS to raw.githubusercontent.com, PHP cURL and proc_open, and Poppler pdftotext at /usr/bin/pdftotext or /usr/local/bin/pdftotext. Hosts without Poppler can still use the snapshot and HTML importer.
+The optional web PDF importer prefers Poppler pdftotext at /usr/bin/pdftotext or /usr/local/bin/pdftotext. A host without it can still check the three reviewed 2024 reports: the PDF is downloaded and the names are kept only when the SHA-256 matches the pinned file. A different file is refused. Experience excerpts and attendance tables in newly collected reports are not read without Poppler.
 
 Open **[Stats & sources](stats.png)** at `loader.php?stats=1` for coverage, storage, last refresh activity, original document links and provider versus application limits. [Storage options and proposed database design](STORAGE.md).
 

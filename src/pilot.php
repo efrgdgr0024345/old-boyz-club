@@ -247,7 +247,7 @@ final class Pilot {
             if ($stage==='extract' && $this->sql("SELECT 1 FROM jobs WHERE pdf=? AND digest IS NOT NULL AND (year!=? OR place!=?)",[$url,$year,$place])->fetchColumn()) {
                 throw new RuntimeException('PDF already retrieved for another company or year. Check the source.');
             }
-            if ($stage==='extract' && !pdfReader()) throw new RuntimeException('PDF linked. Poppler pdftotext and PHP proc_open are required for extraction.');
+            if ($stage==='extract' && !pdfReader()) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
             ($this->transfer)($url,$file);
             $size=filesize($file);
             $hash=hash_file('sha256',$file);

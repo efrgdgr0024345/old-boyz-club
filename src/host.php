@@ -118,7 +118,7 @@ function hostReportText(?string $home): string {
     if ($binary !== null && function_exists('proc_open') && function_exists('proc_close')) {
         $add('  version: '.hostPdfVersion($binary));
     } elseif ($binary === null) {
-        $warn[] = 'pdftotext is not installed. Document links still work. Names cannot be read from PDFs.';
+        $warn[] = 'pdftotext is not installed. Reviewed 2024 reports can still be checked by checksum. Names in a new annual report cannot be read.';
     }
 
     $add('');

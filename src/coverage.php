@@ -169,7 +169,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <progress max="30" value="<?=$found+$gaps?>" aria-label="Company-years checked"></progress></div>
 </div>
 <?php if (!$db): ?><p class="c-warning"><?=$home?'Enable PHP pdo_sqlite to store crawl results.':'Use the signed-in loader to start collection.'?></p><?php endif ?>
-<?php if ($db && !pdfReader()): ?><p class="c-warning">PDF links can still be collected. To extract names, enable PHP proc_open and install Poppler pdftotext.</p><?php endif ?>
+<?php if ($db && !pdfReader()): ?><p class="c-warning">PDF links can still be collected. Reading names out of a new annual report needs Poppler pdftotext, which this host does not have. The link is kept and the step is recorded as a gap.</p><?php endif ?>
 <?php if ($until>time()): ?><p class="c-warning">The source refused a request. Collection is on hold until at least <?=gmdate('H:i:s',$until)?> UTC. Check the provider’s access terms before resuming.</p><?php endif ?>
 <?php if ($running): ?><p class="c-muted">Keep this page open for browser processing. A configured cron worker can continue after you leave. <noscript>JavaScript is off. Configure the cron worker to continue.</noscript></p><?php endif ?>
 <?php foreach ($rankings as $r): if ($r['status']==='gap'): ?>
@@ -245,7 +245,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
 <p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step, waits at least a second before transfers and pauses on HTTP 401, 403 or 429. The 80 MB PDF cap and first 450 pages limit apply. No PDF is retained.</p>
-<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The worker respects Pause. Requires PHP pdo_sqlite, DOM, cURL and Poppler pdftotext. Interrupted tasks resume on the next step.</p>
+<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table also needs Poppler pdftotext. Interrupted tasks resume on the next step.</p>
 <p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. These scores are independent of the reviewed network. A gap means evidence is missing, never zero directors.</p>
 </details>
 <?php if ($db): ?><details class="c-panel c-history"><summary>Collection history · includes past failures</summary>
