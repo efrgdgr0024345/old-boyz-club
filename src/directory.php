@@ -190,7 +190,7 @@ $styleNonce ??= base64_encode(random_bytes(18));
 $usingSaved = false;
 $notice = '';
 if (isset($_GET['host']) && PHP_SAPI !== 'cli') {
-    hostReport(isset($home) && is_string($home) ? $home : null, $styleNonce);
+    hostReport(isset($home) && is_string($home) ? $home : null, $styleNonce, (isset($pinAccess) && is_array($pinAccess)) ? ($pinAccess['csrf'] ?? null) : null);
     return;
 }
 if (isset($_GET['crawler']) && PHP_SAPI!=='cli') {

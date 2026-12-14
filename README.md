@@ -16,7 +16,7 @@ Keep the page open while signed in or configure this cron entry under the same h
 * * * * * php /path/to/loader.php --crawl
 ```
 
-Both PHP environments need PDO SQLite, DOM and cURL. For extraction, enable proc_open and install Poppler pdftotext in /usr/bin or /usr/local/bin. Allow HTTPS to www.blackrock.com, www.asx.com.au and announcements.asx.com.au. Without Poppler, document links are still collected. The run is bounded to these three years. Review [source limits](API-PLAN.md) before scaling.
+Both PHP environments need PDO SQLite, DOM and cURL. For extraction, enable proc_open and install Poppler pdftotext in /usr/bin or /usr/local/bin. Allow HTTPS to www.blackrock.com, www.asx.com.au and announcements.asx.com.au. Without Poppler, document links are still collected. A function saved on the signed-in Host page can read one approved ASX PDF when this server has no pdftotext. It returns the attendance pages only. The run is bounded to these three years. Review [source limits](API-PLAN.md) before scaling.
 
 ## Reviewed documents and board cards
 

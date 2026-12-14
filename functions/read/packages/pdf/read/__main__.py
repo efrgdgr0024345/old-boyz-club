@@ -1,0 +1,121 @@
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import urllib.request
+from hmac import compare_digest
+
+PDF = re.compile(r"^https://announcements\.asx\.com\.au/asxpdf/[0-9]{8}/pdf/[a-z0-9]+\.pdf$")
+BOARD = re.compile(r"\bboard\b", re.I)
+DIRECTOR = re.compile(r"director", re.I)
+ATTEND = re.compile(r"attend|meetings of|meetings held|directors.{0,3} meetings", re.I)
+LIMIT = 80_000_000
+
+
+class Refuse(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPErrorProcessor):
+    def http_response(self, request, response):
+        if response.status in (301, 302, 303, 307, 308):
+            raise Refuse("Redirect refused")
+        return response
+
+    https_response = http_response
+
+
+def main(args):
+    try:
+        return read(args if isinstance(args, dict) else {})
+    except Refuse as error:
+        return {"error": str(error)}
+    except Exception:
+        return {"error": "The reader failed."}
+
+
+def read(args):
+    secret = os.environ.get("OBC_READER_SECRET", "")
+    given = args.get("secret", "")
+    if not secret or not isinstance(given, str) or not compare_digest(given, secret):
+        raise Refuse("The reader secret did not match.")
+    url = args.get("url", "")
+    if not isinstance(url, str) or PDF.fullmatch(url) is None:
+        raise Refuse("Unapproved source")
+    binary = bundled_binary()
+    data = download(url)
+    if data[:5] != b"%PDF-":
+        raise Refuse("Document is not a PDF")
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = os.path.join(tmp, "report.pdf")
+        txt = os.path.join(tmp, "report.txt")
+        with open(pdf, "wb") as handle:
+            handle.write(data)
+        run = subprocess.run([binary, "-raw", "-f", "1", "-l", "450", pdf, txt], capture_output=True, timeout=120)
+        if run.returncode != 0 or not os.path.isfile(txt) or os.path.getsize(txt) > 16_000_000:
+            raise Refuse("Could not read PDF text")
+        with open(txt, "r", errors="replace") as handle:
+            text = handle.read()
+    pages = []
+    used = 0
+    truncated = False
+    for number, page in enumerate(text.split("\f"), start=1):
+        if number > 450:
+            break
+        if page.strip() == "":
+            continue
+        if BOARD.search(page) is None or DIRECTOR.search(page) is None or ATTEND.search(page) is None:
+            continue
+        size = len(page.encode())
+        if used + size > 900_000:
+            truncated = True
+            break
+        pages.append({"n": number, "text": page})
+        used += size
+    result = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data), "pages": pages}
+    if truncated:
+        result["truncated"] = True
+    return result
+
+
+def bundled_binary():
+    local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdftotext")
+    if os.path.isfile(local):
+        os.chmod(local, 0o755)
+        return local
+    found = shutil.which("pdftotext")
+    if found:
+        return found
+    raise Refuse("pdftotext is not in the function package.")
+
+
+def download(url):
+    opener = urllib.request.build_opener(NoRedirect)
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "OldBoyzClub/1.0 (+https://github.com/efrgdgr0024345/old-boyz-club)"},
+    )
+    try:
+        with opener.open(request, timeout=60) as response:
+            if response.status != 200:
+                raise Refuse("Source returned HTTP %s" % response.status)
+            chunks = []
+            size = 0
+            while True:
+                chunk = response.read(256 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > LIMIT:
+                    raise Refuse("Source exceeds download limit")
+                chunks.append(chunk)
+    except Refuse:
+        raise
+    except Exception:
+        raise Refuse("Connection failed or response incomplete")
+    data = b"".join(chunks)
+    if not data:
+        raise Refuse("Connection failed or response incomplete")
+    return data

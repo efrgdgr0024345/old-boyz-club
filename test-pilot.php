@@ -57,6 +57,41 @@ try {
     $pilot->command('step');
     expectPilot(count($requests)===34 && str_contains($pilot->jobs()[2]['reason'],'already retrieved'));
     expectPilot(count(pilotGraph($pilot->jobs()))===5);
+    expectPilot(PilotSource::attendance([$table],[48])['page']===48);
+    $readerHome=sys_get_temp_dir().'/pilot-reader-'.bin2hex(random_bytes(4));
+    mkdir($readerHome,0700);
+    try {
+        $api='https://faas-sgp1-example.doserverless.co/api/v1/namespaces/fn-8d435ad7-7e06-4121-8bf2-17367c77bfd8/actions/pdf/read';
+        RemoteRead::save($readerHome,$api,'Basic '.str_repeat('a',24),str_repeat('b',16));
+        expectPilot(RemoteRead::configured($readerHome));
+        try {
+            RemoteRead::save($readerHome,'https://example.com/read','Basic '.str_repeat('a',24),str_repeat('b',16));
+            expectPilot(false);
+        } catch (RuntimeException $ex) {
+            expectPilot(str_contains($ex->getMessage(),'not in the expected form'));
+        }
+        $pdf='https://announcements.asx.com.au/asxpdf/20250101/pdf/abc.pdf';
+        $seen=[];
+        $pilot2=new Pilot($readerHome,function () { throw new RuntimeException('downloaded'); },function ($id,$url) use (&$seen,$table) {
+            $seen[]=[$id,$url];
+            if (!$id) return ['state'=>'wait','id'=>str_repeat('c',32)];
+            return ['state'=>'ready','sha256'=>str_repeat('d',64),'bytes'=>1200,'pages'=>[['n'=>48,'text'=>$table]],'truncated'=>false];
+        });
+        $pilot2->sql("UPDATE jobs SET status='found' WHERE place=0");
+        $pilot2->sql("UPDATE run SET state='running'");
+        $pilot2->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status,pdf) VALUES(2025,1,'CBA','Bank',1,'extract','pending',?)",[$pdf]);
+        $pilot2->command('step');
+        $waiting=$pilot2->sql('SELECT * FROM jobs WHERE place=1')->fetch();
+        expectPilot($pilot2->state()==='running' && $waiting['status']==='running' && $waiting['remote']===str_repeat('c',32) && $seen[0][0]===null);
+        $pilot2->command('step');
+        $done=$pilot2->sql('SELECT * FROM jobs WHERE place=1')->fetch();
+        expectPilot($done['status']==='found' && (int)$done['page']===48 && count(json_decode($done['people']))===5 && $done['remote']===null);
+        expectPilot($seen[1][0]===str_repeat('c',32) && $pilot2->state()==='finished');
+    } finally {
+        unset($pilot2);
+        foreach (glob($readerHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);
+        @rmdir($readerHome);
+    }
     echo "Crawler dates, tables, queue, retry, cooldown and history passed.\n";
 } finally {
     unset($pilot);

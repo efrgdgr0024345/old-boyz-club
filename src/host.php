@@ -1,11 +1,37 @@
 <?php
 declare(strict_types=1);
 
-function hostReport(?string $home, string $nonce): void {
+function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
     if (function_exists('set_time_limit')) {
         @set_time_limit(90);
     }
     $text = hostReportText($home);
+    $notice = '';
+    $problem = '';
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && is_string($home) && $home !== '' && is_string($csrf)) {
+        if (!is_string($_POST['csrf'] ?? null) || !hash_equals($csrf, $_POST['csrf'])) {
+            http_response_code(403);
+            exit('Reload Host and try again.');
+        }
+        try {
+            if (isset($_POST['clear_reader'])) {
+                $path = $home.'/reader.json';
+                if (is_link($path)) {
+                    throw new RuntimeException('Refusing to remove the reader settings through a link.');
+                }
+                if (is_file($path)) {
+                    unlink($path);
+                }
+                $notice = 'Reader removed. New annual reports stay a gap until another reader is saved.';
+            } elseif (isset($_POST['save_reader'])) {
+                RemoteRead::save($home, (string) ($_POST['api'] ?? ''), (string) ($_POST['token'] ?? ''), (string) ($_POST['secret'] ?? ''));
+                $notice = 'Reader saved in the private directory. It is not shown in the report.';
+            }
+        } catch (RuntimeException $error) {
+            $problem = $error->getMessage();
+        }
+        $text = hostReportText($home);
+    }
     if (($_GET['copy'] ?? '') === '1') {
         header('Content-Type: text/plain; charset=utf-8');
         echo $text;
@@ -14,7 +40,26 @@ function hostReport(?string $home, string $nonce): void {
     pageStart('Host', $nonce);
     echo '#host-report{width:100%;min-height:28rem;white-space:pre;overflow:auto;font:13px/1.45 ui-monospace,monospace;background:#fff;color:var(--ink);border:0;border-radius:12px;padding:16px;box-shadow:0 10px 28px #1c1c1e14}';
     pageNav('host');
-    echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token or the signing key.</p>';
+    echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token, the signing key or the reader token.</p>';
+    if ($notice !== '') {
+        echo '<p>'.htmlspecialchars($notice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
+    }
+    if ($problem !== '') {
+        echo '<p role="alert">'.htmlspecialchars($problem, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
+    }
+    if (is_string($home) && $home !== '' && is_string($csrf)) {
+        $on = RemoteRead::configured($home);
+        echo '<form method="post" action="?host=1"><h2>Attendance reader</h2>';
+        echo '<p>'.($on ? 'A function is configured. It is used only when this server has no pdftotext.' : 'No function is configured.').' Paste the DigitalOcean action address, its API token and the reader secret. The token stays in the private directory.</p>';
+        echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
+        echo '<p><label>Action address<br><input name="api" required pattern="https://faas-[a-z0-9-]+\\.doserverless\\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}" size="72" autocomplete="off"></label></p>';
+        echo '<p><label>API token<br><input name="token" required size="72" autocomplete="off"></label></p>';
+        echo '<p><label>Reader secret<br><input name="secret" required pattern="[A-Za-z0-9]{16,80}" size="40" autocomplete="off"></label></p>';
+        echo '<p><button name="save_reader" value="1">Save reader</button></p></form>';
+        if ($on) {
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_reader" value="1">Remove reader</button></form>';
+        }
+    }
     echo '<p><a href="?host=1&copy=1">Plain text</a></p>';
     echo '<textarea id="host-report" readonly>'.htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</textarea></main>';
 }
@@ -118,7 +163,11 @@ function hostReportText(?string $home): string {
     if ($binary !== null && function_exists('proc_open') && function_exists('proc_close')) {
         $add('  version: '.hostPdfVersion($binary));
     } elseif ($binary === null) {
-        $warn[] = 'pdftotext is not installed. Reviewed 2024 reports can still be checked by checksum. Names in a new annual report cannot be read.';
+        $remote = is_string($home) && RemoteRead::configured($home);
+        $add('  remote_reader: '.($remote ? 'configured' : 'not configured'));
+        $warn[] = $remote
+            ? 'pdftotext is not installed here. The configured function can read attendance pages from one approved ASX PDF. Names are kept only from those pages.'
+            : 'pdftotext is not installed. Reviewed 2024 reports can still be checked by checksum. Names in a new annual report cannot be read.';
     }
 
     $add('');

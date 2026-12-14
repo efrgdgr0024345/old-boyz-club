@@ -204,11 +204,37 @@ if (window.fetch && window.ReadableStream && window.TextDecoder) document.addEve
 
 // src/host.php
 
-function hostReport(?string $home, string $nonce): void {
+function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
     if (function_exists('set_time_limit')) {
         @set_time_limit(90);
     }
     $text = hostReportText($home);
+    $notice = '';
+    $problem = '';
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && is_string($home) && $home !== '' && is_string($csrf)) {
+        if (!is_string($_POST['csrf'] ?? null) || !hash_equals($csrf, $_POST['csrf'])) {
+            http_response_code(403);
+            exit('Reload Host and try again.');
+        }
+        try {
+            if (isset($_POST['clear_reader'])) {
+                $path = $home.'/reader.json';
+                if (is_link($path)) {
+                    throw new RuntimeException('Refusing to remove the reader settings through a link.');
+                }
+                if (is_file($path)) {
+                    unlink($path);
+                }
+                $notice = 'Reader removed. New annual reports stay a gap until another reader is saved.';
+            } elseif (isset($_POST['save_reader'])) {
+                RemoteRead::save($home, (string) ($_POST['api'] ?? ''), (string) ($_POST['token'] ?? ''), (string) ($_POST['secret'] ?? ''));
+                $notice = 'Reader saved in the private directory. It is not shown in the report.';
+            }
+        } catch (RuntimeException $error) {
+            $problem = $error->getMessage();
+        }
+        $text = hostReportText($home);
+    }
     if (($_GET['copy'] ?? '') === '1') {
         header('Content-Type: text/plain; charset=utf-8');
         echo $text;
@@ -217,7 +243,26 @@ function hostReport(?string $home, string $nonce): void {
     pageStart('Host', $nonce);
     echo '#host-report{width:100%;min-height:28rem;white-space:pre;overflow:auto;font:13px/1.45 ui-monospace,monospace;background:#fff;color:var(--ink);border:0;border-radius:12px;padding:16px;box-shadow:0 10px 28px #1c1c1e14}';
     pageNav('host');
-    echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token or the signing key.</p>';
+    echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token, the signing key or the reader token.</p>';
+    if ($notice !== '') {
+        echo '<p>'.htmlspecialchars($notice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
+    }
+    if ($problem !== '') {
+        echo '<p role="alert">'.htmlspecialchars($problem, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
+    }
+    if (is_string($home) && $home !== '' && is_string($csrf)) {
+        $on = RemoteRead::configured($home);
+        echo '<form method="post" action="?host=1"><h2>Attendance reader</h2>';
+        echo '<p>'.($on ? 'A function is configured. It is used only when this server has no pdftotext.' : 'No function is configured.').' Paste the DigitalOcean action address, its API token and the reader secret. The token stays in the private directory.</p>';
+        echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
+        echo '<p><label>Action address<br><input name="api" required pattern="https://faas-[a-z0-9-]+\\.doserverless\\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}" size="72" autocomplete="off"></label></p>';
+        echo '<p><label>API token<br><input name="token" required size="72" autocomplete="off"></label></p>';
+        echo '<p><label>Reader secret<br><input name="secret" required pattern="[A-Za-z0-9]{16,80}" size="40" autocomplete="off"></label></p>';
+        echo '<p><button name="save_reader" value="1">Save reader</button></p></form>';
+        if ($on) {
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_reader" value="1">Remove reader</button></form>';
+        }
+    }
     echo '<p><a href="?host=1&copy=1">Plain text</a></p>';
     echo '<textarea id="host-report" readonly>'.htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</textarea></main>';
 }
@@ -321,7 +366,11 @@ function hostReportText(?string $home): string {
     if ($binary !== null && function_exists('proc_open') && function_exists('proc_close')) {
         $add('  version: '.hostPdfVersion($binary));
     } elseif ($binary === null) {
-        $warn[] = 'pdftotext is not installed. Reviewed 2024 reports can still be checked by checksum. Names in a new annual report cannot be read.';
+        $remote = is_string($home) && RemoteRead::configured($home);
+        $add('  remote_reader: '.($remote ? 'configured' : 'not configured'));
+        $warn[] = $remote
+            ? 'pdftotext is not installed here. The configured function can read attendance pages from one approved ASX PDF. Names are kept only from those pages.'
+            : 'pdftotext is not installed. Reviewed 2024 reports can still be checked by checksum. Names in a new annual report cannot be read.';
     }
 
     $add('');
@@ -821,7 +870,7 @@ final class PilotSource {
 
     // Table rows identify service during the reporting period. They do not prove
     // a start date, full-year overlap or membership at the end of the year.
-    static function attendance(array $pages): ?array {
+    static function attendance(array $pages, ?array $numbers=null): ?array {
         $best=[];
         foreach ($pages as $n=>$page) {
             $page=str_replace(["\xc2\xa0","‑","–","’","\r"],[' ','-','-',"'",""],$page);
@@ -848,7 +897,7 @@ final class PilotSource {
             }
             if (count($names)>=5 && count($names)<=20 && count($names)>count($best)) {
                 $best=self::stripFootnotes(array_keys($names));
-                $pageNo=$n+1;
+                $pageNo=$numbers[$n] ?? ($n+1);
             }
         }
         return $best ? ['people'=>json_encode($best,JSON_THROW_ON_ERROR),'page'=>$pageNo] : null;
@@ -856,9 +905,125 @@ final class PilotSource {
 
 }
 
+final class RemoteRead {
+    const API = '~^https://faas-[a-z0-9-]+\.doserverless\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}$~D';
+
+    static function configured(?string $home): bool {
+        return is_string($home) && self::load($home)!==null;
+    }
+
+    static function load(string $home): ?array {
+        $path=$home.'/reader.json';
+        if (is_link($path) || !is_file($path)) return null;
+        $data=json_decode((string)file_get_contents($path),true);
+        if (!is_array($data)) return null;
+        $api=trim((string)($data['api'] ?? ''));
+        $token=self::token(trim((string)($data['token'] ?? '')));
+        $secret=trim((string)($data['secret'] ?? ''));
+        return self::valid($api,$token,$secret) ? ['api'=>$api,'token'=>$token,'secret'=>$secret] : null;
+    }
+
+    static function save(string $home,string $api,string $token,string $secret): void {
+        $api=trim($api);
+        $token=self::token(trim($token));
+        $secret=trim($secret);
+        if (!self::valid($api,$token,$secret)) throw new RuntimeException('The function address, token or secret is not in the expected form.');
+        if (is_link($home.'/reader.json')) throw new RuntimeException('Refusing to write the reader settings through a link.');
+        $json=json_encode(['api'=>$api,'token'=>$token,'secret'=>$secret],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $tmp=$home.'/reader.json.tmp';
+        if (file_put_contents($tmp,$json,LOCK_EX)!==strlen($json)) throw new RuntimeException('Could not store the reader settings.');
+        chmod($tmp,0600);
+        if (!rename($tmp,$home.'/reader.json')) throw new RuntimeException('Could not store the reader settings.');
+    }
+
+    static function exchange(array $config,?string $activation,string $url): array {
+        if (!preg_match(PilotSource::PDF,$url)) throw new RuntimeException('The reader only accepts an approved ASX PDF link.');
+        if (is_string($activation) && $activation!=='') {
+            if (!preg_match('/^[0-9a-f]{32}$/D',$activation)) throw new RuntimeException('The reader job id was not valid.');
+            $endpoint=preg_replace('~/actions/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$~','/activations/'.$activation,$config['api']);
+            return self::interpret(self::request($config['token'],$endpoint,null),true);
+        }
+        $payload=json_encode(['url'=>$url,'secret'=>$config['secret']],JSON_THROW_ON_ERROR);
+        return self::interpret(self::request($config['token'],$config['api'].'?blocking=true&result=true',$payload),false);
+    }
+
+    private static function token(string $token): string {
+        return str_starts_with($token,'Authorization:') ? trim(substr($token,14)) : $token;
+    }
+
+    private static function valid(string $api,string $token,string $secret): bool {
+        return preg_match(self::API,$api)===1
+            && preg_match('/^[A-Za-z0-9+\/=._: -]{20,400}$/D',$token)===1
+            && preg_match('/^[A-Za-z0-9]{16,80}$/D',$secret)===1;
+    }
+
+    private static function request(string $token,string $url,?string $payload): array {
+        $headers=['Authorization: '.$token,'Accept: application/json'];
+        if ($payload!==null) $headers[]='Content-Type: application/json';
+        $curl=curl_init($url);
+        curl_setopt_array($curl,[
+            CURLOPT_HTTPHEADER=>$headers, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS, CURLOPT_TIMEOUT=>45, CURLOPT_CONNECTTIMEOUT=>10,
+            CURLOPT_FOLLOWLOCATION=>false, CURLOPT_RETURNTRANSFER=>true,
+        ]);
+        if ($payload!==null) curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$payload]);
+        $raw=curl_exec($curl);
+        $status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
+        if ($raw===false || $status===0) throw new RuntimeException('The reader could not be reached.');
+        if ($status===401 || $status===403) throw new RuntimeException('The reader refused the token.',$status);
+        if ($status===429) throw new RuntimeException('The reader asked to wait.',429);
+        if ($status>=400) throw new RuntimeException('The reader returned HTTP '.$status.'.');
+        $decoded=json_decode($raw,true);
+        if (!is_array($decoded)) throw new RuntimeException('The reader returned an unexpected answer.');
+        return $decoded;
+    }
+
+    private static function interpret(array $body,bool $polled): array {
+        if (isset($body['activationId']) && is_string($body['activationId'])) {
+            if (!preg_match('/^[0-9a-f]{32}$/D',$body['activationId'])) throw new RuntimeException('The reader job id was not valid.');
+            $status=$body['response']['status'] ?? '';
+            if ($polled && $status==='success') return self::ready($body['response']['result'] ?? null);
+            if ($polled && in_array($status,['application error','action developer error','whisk internal error'],true)) {
+                $message=$body['response']['result']['error'] ?? 'The reader failed.';
+                throw new RuntimeException(is_string($message) ? self::safe($message) : 'The reader failed.');
+            }
+            return ['state'=>'wait','id'=>$body['activationId']];
+        }
+        return self::ready($body);
+    }
+
+    private static function ready(mixed $body): array {
+        if (!is_array($body)) throw new RuntimeException('The reader returned an unexpected answer.');
+        if (isset($body['error'])) throw new RuntimeException(is_string($body['error']) ? self::safe($body['error']) : 'The reader failed.');
+        $hash=$body['sha256'] ?? '';
+        $bytes=$body['bytes'] ?? 0;
+        $pages=$body['pages'] ?? null;
+        if (!is_string($hash) || !preg_match('/^[0-9a-f]{64}$/D',$hash) || !is_int($bytes) || $bytes<1 || $bytes>80000000 || !is_array($pages)) {
+            throw new RuntimeException('The reader returned an unexpected answer.');
+        }
+        $clean=[];
+        $total=0;
+        foreach ($pages as $page) {
+            if (!is_array($page) || !is_int($page['n'] ?? null) || $page['n']<1 || $page['n']>450 || !is_string($page['text'] ?? null) || strlen($page['text'])>1000000) {
+                throw new RuntimeException('The reader returned an unexpected answer.');
+            }
+            $total+=strlen($page['text']);
+            if ($total>16000000) throw new RuntimeException('Could not read PDF text');
+            $clean[]=['n'=>$page['n'],'text'=>$page['text']];
+        }
+        if (count($clean)>80) throw new RuntimeException('The reader returned too many pages.');
+        return ['state'=>'ready','sha256'=>$hash,'bytes'=>$bytes,'pages'=>$clean,'truncated'=>!empty($body['truncated'])];
+    }
+
+    private static function safe(string $message): string {
+        $message=trim((string)preg_replace('/\s+/',' ',$message));
+        if ($message==='' || strlen($message)>180 || preg_match('/https?:|token|secret|authorization/i',$message)) return 'The reader failed.';
+        return $message;
+    }
+}
+
 final class Pilot {
     public PDO $db;
-    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch']) {
+    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null) {
         if (is_link($home.'/coverage.sqlite') || is_link($home.'/coverage.lock')) throw new RuntimeException('Unsafe crawler storage');
         $this->db = new PDO('sqlite:'.$home.'/coverage.sqlite',null,null,[
             PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
@@ -868,11 +1033,13 @@ final class Pilot {
             INSERT OR IGNORE INTO run(id,state) VALUES(1,'idle');
             CREATE TABLE IF NOT EXISTS jobs(
                 year INTEGER, place INTEGER, symbol TEXT, name TEXT, weight REAL, stage TEXT, status TEXT DEFAULT 'pending',
-                title TEXT, listing TEXT, pdf TEXT, digest TEXT, page INTEGER, people TEXT, reason TEXT, checked INTEGER,
+                title TEXT, listing TEXT, pdf TEXT, digest TEXT, page INTEGER, people TEXT, reason TEXT, checked INTEGER, remote TEXT,
                 PRIMARY KEY(year,place), UNIQUE(year,symbol));
             CREATE TABLE IF NOT EXISTS events(
                 year INTEGER,place INTEGER,stage TEXT,status TEXT,reason TEXT,at INTEGER,source TEXT,hash TEXT,bytes INTEGER);
         ");
+        $names=array_column($this->db->query('PRAGMA table_info(jobs)')->fetchAll(),'name');
+        if (!in_array('remote',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN remote TEXT');
         foreach (PilotSource::DATES as $year=>$date) $this->sql("INSERT OR IGNORE INTO jobs(year,place,stage) VALUES(?,0,'ranking')",[$year]);
     }
 
@@ -883,6 +1050,12 @@ final class Pilot {
     }
     function jobs(): array { return $this->sql('SELECT * FROM jobs ORDER BY year DESC,place')->fetchAll(); }
     function state(): string { return $this->sql('SELECT state FROM run')->fetchColumn(); }
+
+    private function remoteCaller(): ?callable {
+        if ($this->remote) return $this->remote;
+        $config=RemoteRead::load($this->home);
+        return $config ? static fn(?string $activation,string $url)=>RemoteRead::exchange($config,$activation,$url) : null;
+    }
 
     function command(string $action): void {
         if ($action==='pause') {
@@ -904,7 +1077,7 @@ final class Pilot {
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
             $job=$this->sql("SELECT * FROM jobs WHERE status='pending' ORDER BY place=0 DESC,year DESC,place LIMIT 1")->fetch();
             if ($job) $this->process($job);
-            if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status='pending'")->fetchColumn()) {
+            if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status IN ('pending','running')")->fetchColumn()) {
                 $this->sql("UPDATE run SET state='finished'");
             }
         } finally { fclose($lock); }
@@ -932,7 +1105,32 @@ final class Pilot {
             if ($stage==='extract' && $this->sql("SELECT 1 FROM jobs WHERE pdf=? AND digest IS NOT NULL AND (year!=? OR place!=?)",[$url,$year,$place])->fetchColumn()) {
                 throw new RuntimeException('PDF already retrieved for another company or year. Check the source.');
             }
-            if ($stage==='extract' && !pdfReader()) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
+            $reader=$this->remoteCaller();
+            if ($stage==='extract' && !pdfReader()) {
+                if (!$reader) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
+                $pending=is_string($job['remote'] ?? null) && preg_match('/^[0-9a-f]{32}$/D',$job['remote']) ? $job['remote'] : null;
+                $answer=$reader($pending,$url);
+                if (($answer['state'] ?? '')==='wait') {
+                    if (!preg_match('/^[0-9a-f]{32}$/D',$answer['id'] ?? '')) throw new RuntimeException('The reader job id was not valid.');
+                    $status='running';
+                    $reason='Reading the attendance pages.';
+                    $data['remote']=$answer['id'];
+                } else {
+                    $hash=$answer['sha256'];
+                    $size=$answer['bytes'];
+                    if ($this->sql("SELECT 1 FROM jobs WHERE digest=? AND (year!=? OR place!=?)",[$hash,$year,$place])->fetchColumn()) {
+                        throw new RuntimeException('Same PDF appeared for another company or year. Check the source.');
+                    }
+                    $texts=$numbers=[];
+                    foreach ($answer['pages'] as $page) { $texts[]=$page['text']; $numbers[]=$page['n']; }
+                    $found=PilotSource::attendance($texts,$numbers);
+                    if (!$found) throw new RuntimeException(!empty($answer['truncated']) ? 'Attendance text did not fit in one reply. Nothing was guessed.' : 'No reliable director attendance table found');
+                    $data['digest']=$hash;
+                    $data['remote']=null;
+                    $data+=$found;
+                    $status='found';
+                }
+            } else {
             ($this->transfer)($url,$file);
             $size=filesize($file);
             $hash=hash_file('sha256',$file);
@@ -958,9 +1156,11 @@ final class Pilot {
                     $data+=PilotSource::extract($file,$year);
                     $status='found';
             }
+            }
         } catch (Throwable $error) {
             $status='gap';
             $reason=$error instanceof RuntimeException ? $error->getMessage() : 'Unexpected source format. Review required.';
+            $data['remote']=null;
             if (in_array($error->getCode(),[401,403,429],true)) {
                 $this->sql("UPDATE run SET state='paused',pause_until=?",[time()+900]);
             }
@@ -1035,6 +1235,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         header('Content-Disposition: attachment; filename="board-coverage.json"');
         foreach ($jobs as $i=>$job) {
             if ($job['people']) $jobs[$i]['people']=json_decode($job['people'],true);
+            unset($jobs[$i]['remote']);
             $jobs[$i]['source']=$job['place'] ? PilotSource::search($job['symbol'],$job['year']) : PilotSource::FUND.PilotSource::DATES[$job['year']];
         }
         echo json_encode(['as_of'=>gmdate('c'),'basis'=>'Top ten year-end IOZ equities. Place zero marks the annual holdings file.',
@@ -1152,7 +1353,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <progress max="30" value="<?=$found+$gaps?>" aria-label="Company-years checked"></progress></div>
 </div>
 <?php if (!$db): ?><p class="c-warning"><?=$home?'Enable PHP pdo_sqlite to store crawl results.':'Use the signed-in loader to start collection.'?></p><?php endif ?>
-<?php if ($db && !pdfReader()): ?><p class="c-warning">PDF links can still be collected. Reading names out of a new annual report needs Poppler pdftotext, which this host does not have. The link is kept and the step is recorded as a gap.</p><?php endif ?>
+<?php if ($db && !pdfReader()): ?><p class="c-warning"><?=RemoteRead::configured($home) ? 'This server has no Poppler pdftotext. The configured function reads one approved annual report at a time and returns the attendance pages. A page that does not match stays a gap.' : 'PDF links can still be collected. Reading names out of a new annual report needs Poppler pdftotext, which this host does not have. The link is kept and the step is recorded as a gap.'?></p><?php endif ?>
 <?php if ($until>time()): ?><p class="c-warning">The source refused a request. Collection is on hold until at least <?=gmdate('H:i:s',$until)?> UTC. Check the provider’s access terms before resuming.</p><?php endif ?>
 <?php if ($running): ?><p class="c-muted">Keep this page open for browser processing. A configured cron worker can continue after you leave. <noscript>JavaScript is off. Configure the cron worker to continue.</noscript></p><?php endif ?>
 <?php foreach ($rankings as $r): if ($r['status']==='gap'): ?>
@@ -1215,7 +1416,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <p class="c-muted">● Exact name found &nbsp; ○ Name not extracted &nbsp; ? Unknown &nbsp; — Outside top 10</p>
 <p class="c-muted">Scores use pilot PageRank. An unseen name alone cannot establish a departure.</p>
 <p class="c-note">Missing evidence includes exact appointment and departure dates, full-year overlap and cross-company identity. Attendance can include departing directors.</p>
-<?php else: ?><p class="c-note"><?=pilotStage($current['stage'])?> · <?=e($current['status'])?></p><?php endif ?>
+<?php else: ?><p class="c-note"><?=pilotStage($current['stage'])?> · <?=e($current['status'])?><?=$current['reason'] ? ' · '.e($current['reason']) : ''?></p><?php endif ?>
 <?php if ($current['checked']): ?><small>Last task <?=gmdate('j M Y H:i',$current['checked'])?> UTC</small><?php endif ?>
 <?php if ($current['digest']): ?><details class="c-history"><summary>Document SHA-256</summary><code><?=e($current['digest'])?></code></details><?php endif ?>
 <?php else: ?>
@@ -1228,7 +1429,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
 <p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step, waits at least a second before transfers and pauses on HTTP 401, 403 or 429. The 80 MB PDF cap and first 450 pages limit apply. No PDF is retained.</p>
-<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table also needs Poppler pdftotext. Interrupted tasks resume on the next step.</p>
+<p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table needs Poppler pdftotext here, or the function saved on the Host page. That function downloads the PDF. This server only receives the attendance pages. Interrupted tasks resume on the next step.</p>
 <p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. These scores are independent of the reviewed network. A gap means evidence is missing, never zero directors.</p>
 </details>
 <?php if ($db): ?><details class="c-panel c-history"><summary>Collection history · includes past failures</summary>
@@ -1462,7 +1663,7 @@ $styleNonce ??= base64_encode(random_bytes(18));
 $usingSaved = false;
 $notice = '';
 if (isset($_GET['host']) && PHP_SAPI !== 'cli') {
-    hostReport(isset($home) && is_string($home) ? $home : null, $styleNonce);
+    hostReport(isset($home) && is_string($home) ? $home : null, $styleNonce, (isset($pinAccess) && is_array($pinAccess)) ? ($pinAccess['csrf'] ?? null) : null);
     return;
 }
 if (isset($_GET['crawler']) && PHP_SAPI!=='cli') {

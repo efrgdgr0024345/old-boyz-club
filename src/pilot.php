@@ -136,7 +136,7 @@ final class PilotSource {
 
     // Table rows identify service during the reporting period. They do not prove
     // a start date, full-year overlap or membership at the end of the year.
-    static function attendance(array $pages): ?array {
+    static function attendance(array $pages, ?array $numbers=null): ?array {
         $best=[];
         foreach ($pages as $n=>$page) {
             $page=str_replace(["\xc2\xa0","‑","–","’","\r"],[' ','-','-',"'",""],$page);
@@ -163,7 +163,7 @@ final class PilotSource {
             }
             if (count($names)>=5 && count($names)<=20 && count($names)>count($best)) {
                 $best=self::stripFootnotes(array_keys($names));
-                $pageNo=$n+1;
+                $pageNo=$numbers[$n] ?? ($n+1);
             }
         }
         return $best ? ['people'=>json_encode($best,JSON_THROW_ON_ERROR),'page'=>$pageNo] : null;
@@ -171,9 +171,125 @@ final class PilotSource {
 
 }
 
+final class RemoteRead {
+    const API = '~^https://faas-[a-z0-9-]+\.doserverless\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}$~D';
+
+    static function configured(?string $home): bool {
+        return is_string($home) && self::load($home)!==null;
+    }
+
+    static function load(string $home): ?array {
+        $path=$home.'/reader.json';
+        if (is_link($path) || !is_file($path)) return null;
+        $data=json_decode((string)file_get_contents($path),true);
+        if (!is_array($data)) return null;
+        $api=trim((string)($data['api'] ?? ''));
+        $token=self::token(trim((string)($data['token'] ?? '')));
+        $secret=trim((string)($data['secret'] ?? ''));
+        return self::valid($api,$token,$secret) ? ['api'=>$api,'token'=>$token,'secret'=>$secret] : null;
+    }
+
+    static function save(string $home,string $api,string $token,string $secret): void {
+        $api=trim($api);
+        $token=self::token(trim($token));
+        $secret=trim($secret);
+        if (!self::valid($api,$token,$secret)) throw new RuntimeException('The function address, token or secret is not in the expected form.');
+        if (is_link($home.'/reader.json')) throw new RuntimeException('Refusing to write the reader settings through a link.');
+        $json=json_encode(['api'=>$api,'token'=>$token,'secret'=>$secret],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $tmp=$home.'/reader.json.tmp';
+        if (file_put_contents($tmp,$json,LOCK_EX)!==strlen($json)) throw new RuntimeException('Could not store the reader settings.');
+        chmod($tmp,0600);
+        if (!rename($tmp,$home.'/reader.json')) throw new RuntimeException('Could not store the reader settings.');
+    }
+
+    static function exchange(array $config,?string $activation,string $url): array {
+        if (!preg_match(PilotSource::PDF,$url)) throw new RuntimeException('The reader only accepts an approved ASX PDF link.');
+        if (is_string($activation) && $activation!=='') {
+            if (!preg_match('/^[0-9a-f]{32}$/D',$activation)) throw new RuntimeException('The reader job id was not valid.');
+            $endpoint=preg_replace('~/actions/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$~','/activations/'.$activation,$config['api']);
+            return self::interpret(self::request($config['token'],$endpoint,null),true);
+        }
+        $payload=json_encode(['url'=>$url,'secret'=>$config['secret']],JSON_THROW_ON_ERROR);
+        return self::interpret(self::request($config['token'],$config['api'].'?blocking=true&result=true',$payload),false);
+    }
+
+    private static function token(string $token): string {
+        return str_starts_with($token,'Authorization:') ? trim(substr($token,14)) : $token;
+    }
+
+    private static function valid(string $api,string $token,string $secret): bool {
+        return preg_match(self::API,$api)===1
+            && preg_match('/^[A-Za-z0-9+\/=._: -]{20,400}$/D',$token)===1
+            && preg_match('/^[A-Za-z0-9]{16,80}$/D',$secret)===1;
+    }
+
+    private static function request(string $token,string $url,?string $payload): array {
+        $headers=['Authorization: '.$token,'Accept: application/json'];
+        if ($payload!==null) $headers[]='Content-Type: application/json';
+        $curl=curl_init($url);
+        curl_setopt_array($curl,[
+            CURLOPT_HTTPHEADER=>$headers, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS, CURLOPT_TIMEOUT=>45, CURLOPT_CONNECTTIMEOUT=>10,
+            CURLOPT_FOLLOWLOCATION=>false, CURLOPT_RETURNTRANSFER=>true,
+        ]);
+        if ($payload!==null) curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$payload]);
+        $raw=curl_exec($curl);
+        $status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
+        if ($raw===false || $status===0) throw new RuntimeException('The reader could not be reached.');
+        if ($status===401 || $status===403) throw new RuntimeException('The reader refused the token.',$status);
+        if ($status===429) throw new RuntimeException('The reader asked to wait.',429);
+        if ($status>=400) throw new RuntimeException('The reader returned HTTP '.$status.'.');
+        $decoded=json_decode($raw,true);
+        if (!is_array($decoded)) throw new RuntimeException('The reader returned an unexpected answer.');
+        return $decoded;
+    }
+
+    private static function interpret(array $body,bool $polled): array {
+        if (isset($body['activationId']) && is_string($body['activationId'])) {
+            if (!preg_match('/^[0-9a-f]{32}$/D',$body['activationId'])) throw new RuntimeException('The reader job id was not valid.');
+            $status=$body['response']['status'] ?? '';
+            if ($polled && $status==='success') return self::ready($body['response']['result'] ?? null);
+            if ($polled && in_array($status,['application error','action developer error','whisk internal error'],true)) {
+                $message=$body['response']['result']['error'] ?? 'The reader failed.';
+                throw new RuntimeException(is_string($message) ? self::safe($message) : 'The reader failed.');
+            }
+            return ['state'=>'wait','id'=>$body['activationId']];
+        }
+        return self::ready($body);
+    }
+
+    private static function ready(mixed $body): array {
+        if (!is_array($body)) throw new RuntimeException('The reader returned an unexpected answer.');
+        if (isset($body['error'])) throw new RuntimeException(is_string($body['error']) ? self::safe($body['error']) : 'The reader failed.');
+        $hash=$body['sha256'] ?? '';
+        $bytes=$body['bytes'] ?? 0;
+        $pages=$body['pages'] ?? null;
+        if (!is_string($hash) || !preg_match('/^[0-9a-f]{64}$/D',$hash) || !is_int($bytes) || $bytes<1 || $bytes>80000000 || !is_array($pages)) {
+            throw new RuntimeException('The reader returned an unexpected answer.');
+        }
+        $clean=[];
+        $total=0;
+        foreach ($pages as $page) {
+            if (!is_array($page) || !is_int($page['n'] ?? null) || $page['n']<1 || $page['n']>450 || !is_string($page['text'] ?? null) || strlen($page['text'])>1000000) {
+                throw new RuntimeException('The reader returned an unexpected answer.');
+            }
+            $total+=strlen($page['text']);
+            if ($total>16000000) throw new RuntimeException('Could not read PDF text');
+            $clean[]=['n'=>$page['n'],'text'=>$page['text']];
+        }
+        if (count($clean)>80) throw new RuntimeException('The reader returned too many pages.');
+        return ['state'=>'ready','sha256'=>$hash,'bytes'=>$bytes,'pages'=>$clean,'truncated'=>!empty($body['truncated'])];
+    }
+
+    private static function safe(string $message): string {
+        $message=trim((string)preg_replace('/\s+/',' ',$message));
+        if ($message==='' || strlen($message)>180 || preg_match('/https?:|token|secret|authorization/i',$message)) return 'The reader failed.';
+        return $message;
+    }
+}
+
 final class Pilot {
     public PDO $db;
-    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch']) {
+    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null) {
         if (is_link($home.'/coverage.sqlite') || is_link($home.'/coverage.lock')) throw new RuntimeException('Unsafe crawler storage');
         $this->db = new PDO('sqlite:'.$home.'/coverage.sqlite',null,null,[
             PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
@@ -183,11 +299,13 @@ final class Pilot {
             INSERT OR IGNORE INTO run(id,state) VALUES(1,'idle');
             CREATE TABLE IF NOT EXISTS jobs(
                 year INTEGER, place INTEGER, symbol TEXT, name TEXT, weight REAL, stage TEXT, status TEXT DEFAULT 'pending',
-                title TEXT, listing TEXT, pdf TEXT, digest TEXT, page INTEGER, people TEXT, reason TEXT, checked INTEGER,
+                title TEXT, listing TEXT, pdf TEXT, digest TEXT, page INTEGER, people TEXT, reason TEXT, checked INTEGER, remote TEXT,
                 PRIMARY KEY(year,place), UNIQUE(year,symbol));
             CREATE TABLE IF NOT EXISTS events(
                 year INTEGER,place INTEGER,stage TEXT,status TEXT,reason TEXT,at INTEGER,source TEXT,hash TEXT,bytes INTEGER);
         ");
+        $names=array_column($this->db->query('PRAGMA table_info(jobs)')->fetchAll(),'name');
+        if (!in_array('remote',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN remote TEXT');
         foreach (PilotSource::DATES as $year=>$date) $this->sql("INSERT OR IGNORE INTO jobs(year,place,stage) VALUES(?,0,'ranking')",[$year]);
     }
 
@@ -198,6 +316,12 @@ final class Pilot {
     }
     function jobs(): array { return $this->sql('SELECT * FROM jobs ORDER BY year DESC,place')->fetchAll(); }
     function state(): string { return $this->sql('SELECT state FROM run')->fetchColumn(); }
+
+    private function remoteCaller(): ?callable {
+        if ($this->remote) return $this->remote;
+        $config=RemoteRead::load($this->home);
+        return $config ? static fn(?string $activation,string $url)=>RemoteRead::exchange($config,$activation,$url) : null;
+    }
 
     function command(string $action): void {
         if ($action==='pause') {
@@ -219,7 +343,7 @@ final class Pilot {
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
             $job=$this->sql("SELECT * FROM jobs WHERE status='pending' ORDER BY place=0 DESC,year DESC,place LIMIT 1")->fetch();
             if ($job) $this->process($job);
-            if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status='pending'")->fetchColumn()) {
+            if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status IN ('pending','running')")->fetchColumn()) {
                 $this->sql("UPDATE run SET state='finished'");
             }
         } finally { fclose($lock); }
@@ -247,7 +371,32 @@ final class Pilot {
             if ($stage==='extract' && $this->sql("SELECT 1 FROM jobs WHERE pdf=? AND digest IS NOT NULL AND (year!=? OR place!=?)",[$url,$year,$place])->fetchColumn()) {
                 throw new RuntimeException('PDF already retrieved for another company or year. Check the source.');
             }
-            if ($stage==='extract' && !pdfReader()) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
+            $reader=$this->remoteCaller();
+            if ($stage==='extract' && !pdfReader()) {
+                if (!$reader) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
+                $pending=is_string($job['remote'] ?? null) && preg_match('/^[0-9a-f]{32}$/D',$job['remote']) ? $job['remote'] : null;
+                $answer=$reader($pending,$url);
+                if (($answer['state'] ?? '')==='wait') {
+                    if (!preg_match('/^[0-9a-f]{32}$/D',$answer['id'] ?? '')) throw new RuntimeException('The reader job id was not valid.');
+                    $status='running';
+                    $reason='Reading the attendance pages.';
+                    $data['remote']=$answer['id'];
+                } else {
+                    $hash=$answer['sha256'];
+                    $size=$answer['bytes'];
+                    if ($this->sql("SELECT 1 FROM jobs WHERE digest=? AND (year!=? OR place!=?)",[$hash,$year,$place])->fetchColumn()) {
+                        throw new RuntimeException('Same PDF appeared for another company or year. Check the source.');
+                    }
+                    $texts=$numbers=[];
+                    foreach ($answer['pages'] as $page) { $texts[]=$page['text']; $numbers[]=$page['n']; }
+                    $found=PilotSource::attendance($texts,$numbers);
+                    if (!$found) throw new RuntimeException(!empty($answer['truncated']) ? 'Attendance text did not fit in one reply. Nothing was guessed.' : 'No reliable director attendance table found');
+                    $data['digest']=$hash;
+                    $data['remote']=null;
+                    $data+=$found;
+                    $status='found';
+                }
+            } else {
             ($this->transfer)($url,$file);
             $size=filesize($file);
             $hash=hash_file('sha256',$file);
@@ -273,9 +422,11 @@ final class Pilot {
                     $data+=PilotSource::extract($file,$year);
                     $status='found';
             }
+            }
         } catch (Throwable $error) {
             $status='gap';
             $reason=$error instanceof RuntimeException ? $error->getMessage() : 'Unexpected source format. Review required.';
+            $data['remote']=null;
             if (in_array($error->getCode(),[401,403,429],true)) {
                 $this->sql("UPDATE run SET state='paused',pause_until=?",[time()+900]);
             }

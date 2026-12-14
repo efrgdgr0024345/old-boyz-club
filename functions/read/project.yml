@@ -1,0 +1,9 @@
+packages:
+  - name: pdf
+    actions:
+      - name: read
+        runtime: python:3.13
+        web: false
+        limits:
+          timeout: 180000
+          memory: 1024
