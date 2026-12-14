@@ -51,7 +51,7 @@ function pageNav(string $active, array $scenario=[]): void {
 <a href="?<?=e(http_build_query($query))?>"<?=$key===$active?' aria-current="page"':''?>><?=$label?></a>
 <?php endforeach ?>
 </nav>
-<?php if (defined('OBC_DIRECTORY')): ?><div class="account"><a href="?installer=1">Updates</a><a href="?pin=manage">Lock</a></div><?php endif ?>
+<?php if (defined('OBC_DIRECTORY')): ?><div class="account"><a href="?host=1"<?=$active==='host'?' aria-current="page"':''?>>Host</a><a href="?installer=1">Updates</a><a href="?pin=manage">Lock</a></div><?php endif ?>
 </header>
 <?php
 }

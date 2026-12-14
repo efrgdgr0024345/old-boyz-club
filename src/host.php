@@ -1,0 +1,322 @@
+<?php
+declare(strict_types=1);
+
+function hostReport(?string $home, string $nonce): void {
+    if (function_exists('set_time_limit')) {
+        @set_time_limit(90);
+    }
+    $text = hostReportText($home);
+    if (($_GET['copy'] ?? '') === '1') {
+        header('Content-Type: text/plain; charset=utf-8');
+        echo $text;
+        return;
+    }
+    pageStart('Host', $nonce);
+    echo '#host-report{width:100%;min-height:28rem;white-space:pre;overflow:auto;font:13px/1.45 ui-monospace,monospace;background:#fff;color:var(--ink);border:0;border-radius:12px;padding:16px;box-shadow:0 10px 28px #1c1c1e14}';
+    pageNav('host');
+    echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token or the signing key.</p>';
+    echo '<p><a href="?host=1&copy=1">Plain text</a></p>';
+    echo '<textarea id="host-report" readonly>'.htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</textarea></main>';
+}
+
+function hostReportText(?string $home): string {
+    $lines = [];
+    $bad = [];
+    $warn = [];
+    $add = static function (string $line) use (&$lines): void {
+        $lines[] = $line;
+    };
+
+    $add('Old Boyz Club host report');
+    $add('generated: '.gmdate('c'));
+    $add('');
+
+    $versionOk = PHP_VERSION_ID >= 80200 && PHP_VERSION_ID < 80600;
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+        || (($_SERVER['REQUEST_SCHEME'] ?? '') === 'https');
+    $add('php: '.PHP_VERSION.' sapi='.PHP_SAPI.($versionOk ? '' : ' BLOCKER'));
+    if (!$versionOk) {
+        $bad[] = 'PHP must be 8.2, 8.3, 8.4 or 8.5. This server is '.PHP_VERSION.'.';
+    }
+    $add('php_binary: '.(PHP_BINARY !== '' ? PHP_BINARY : 'unknown'));
+    $add('php_ini: '.(php_ini_loaded_file() ?: 'none'));
+    $add('https: '.($https ? 'yes' : 'no'));
+    $add('forwarded_proto: '.(is_string($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? null) ? $_SERVER['HTTP_X_FORWARDED_PROTO'] : 'none'));
+    $script = is_string($_SERVER['SCRIPT_FILENAME'] ?? null) ? $_SERVER['SCRIPT_FILENAME'] : '';
+    $add('script: '.($script !== '' ? $script : 'unknown'));
+    if ($script !== '' && PHP_BINARY !== '') {
+        $add('cron: * * * * * '.escapeshellarg(PHP_BINARY).' '.escapeshellarg($script).' --crawl');
+    }
+
+    $add('');
+    $add('extensions the installer refuses to start without:');
+    foreach (['curl', 'zip', 'mbstring', 'session', 'tokenizer', 'sodium'] as $extension) {
+        $loaded = extension_loaded($extension);
+        $add('  '.$extension.': '.($loaded ? 'loaded' : 'MISSING'));
+        if (!$loaded) {
+            $bad[] = 'Enable the PHP '.$extension.' extension.';
+        }
+    }
+
+    $add('');
+    $add('extensions the pages use:');
+    foreach (['pdo', 'pdo_sqlite', 'sqlite3', 'dom', 'libxml', 'xml', 'openssl', 'json', 'hash', 'pcre', 'iconv'] as $extension) {
+        $loaded = extension_loaded($extension);
+        $add('  '.$extension.': '.($loaded ? 'loaded' : 'MISSING'));
+        if (!$loaded && in_array($extension, ['pdo', 'pdo_sqlite', 'dom', 'libxml', 'openssl'], true)) {
+            $warn[] = 'Enable '.$extension.'. The crawler needs PDO SQLite. Board refresh needs DOM. Updates need OpenSSL.';
+        }
+    }
+    $loaded = get_loaded_extensions();
+    sort($loaded, SORT_STRING);
+    $add('loaded_extensions: '.implode(' ', $loaded));
+
+    $add('');
+    $add('functions:');
+    foreach (['proc_open', 'proc_close', 'proc_get_status', 'curl_init', 'curl_exec', 'json_encode', 'hash', 'random_bytes', 'password_hash', 'file_get_contents', 'file_put_contents', 'mkdir', 'tempnam'] as $function) {
+        $available = function_exists($function);
+        $add('  '.$function.': '.($available ? 'available' : 'DISABLED'));
+        if (!$available && in_array($function, ['proc_open', 'proc_close'], true)) {
+            $warn[] = $function.' is disabled. PDF name extraction cannot run until it is removed from disable_functions.';
+        }
+        if (!$available && in_array($function, ['curl_exec', 'file_put_contents', 'mkdir', 'json_encode'], true)) {
+            $bad[] = $function.' is disabled.';
+        }
+    }
+    $disabled = array_values(array_filter(array_map('trim', explode(',', (string) ini_get('disable_functions'))), static fn (string $name): bool => $name !== ''));
+    $add('disable_functions: '.($disabled !== [] ? implode(' ', $disabled) : 'none'));
+    $blacklist = (string) ini_get('suhosin.executor.func.blacklist');
+    if ($blacklist !== '') {
+        $add('suhosin.executor.func.blacklist: '.$blacklist);
+    }
+
+    $add('');
+    $add('ini:');
+    foreach (['memory_limit', 'max_execution_time', 'max_input_time', 'post_max_size', 'upload_max_filesize', 'allow_url_fopen', 'open_basedir', 'sys_temp_dir', 'session.save_path', 'session.save_handler', 'date.timezone', 'display_errors', 'opcache.enable'] as $key) {
+        $value = ini_get($key);
+        $add('  '.$key.': '.($value === false || $value === '' ? 'empty' : (string) $value));
+    }
+    $memory = ini_get('memory_limit');
+    if (is_string($memory)) {
+        $bytes = hostBytes($memory);
+        if ($bytes > 0 && $bytes < 128 * 1024 * 1024) {
+            $warn[] = 'memory_limit is '.$memory.'. 256M is safer for an install.';
+        }
+    }
+
+    $add('');
+    $add('poppler:');
+    $binary = null;
+    foreach (['/usr/bin/pdftotext', '/usr/local/bin/pdftotext'] as $path) {
+        $executable = function_exists('is_executable') && @is_executable($path);
+        $add('  '.$path.': '.($executable ? 'executable' : 'missing'));
+        if ($executable && $binary === null) {
+            $binary = $path;
+        }
+    }
+    if ($binary !== null && function_exists('proc_open') && function_exists('proc_close')) {
+        $add('  version: '.hostPdfVersion($binary));
+    } elseif ($binary === null) {
+        $warn[] = 'pdftotext is not installed. Document links still work. Names cannot be read from PDFs.';
+    }
+
+    $add('');
+    $add('writable:');
+    $temp = sys_get_temp_dir();
+    $tempOk = hostCanWrite($temp);
+    $add('  temp '.$temp.': '.($tempOk ? 'yes' : 'NO'));
+    if (!$tempOk) {
+        $warn[] = 'The system temp directory is not writable.';
+    }
+    $sessionPath = (string) ini_get('session.save_path');
+    $sessionDir = $sessionPath === '' ? '' : (string) (explode(';', $sessionPath)[array_key_last(explode(';', $sessionPath))]);
+    if ($sessionDir !== '' && $sessionDir !== '0') {
+        $add('  session '.$sessionDir.': '.(is_dir($sessionDir) && is_writable($sessionDir) ? 'yes' : 'NO'));
+    }
+    if (is_string($home) && $home !== '') {
+        $realHome = realpath($home) ?: $home;
+        $add('  private_home: '.$realHome);
+        $add('  private_home_writable: '.(is_dir($realHome) && hostCanWrite($realHome) ? 'yes' : 'NO'));
+        $root = is_string($_SERVER['DOCUMENT_ROOT'] ?? null) ? (realpath($_SERVER['DOCUMENT_ROOT']) ?: '') : '';
+        $inside = $root !== '' && str_starts_with($realHome, rtrim($root, '/').'/');
+        $add('  private_home_inside_document_root: '.($inside ? 'yes' : 'no'));
+        if ($inside) {
+            $warn[] = 'Private storage is inside the document root. It should sit outside the web root.';
+        }
+        if (!is_dir($realHome) || !hostCanWrite($realHome)) {
+            $bad[] = 'The private install directory is missing or not writable.';
+        }
+        $free = @disk_free_space($realHome);
+        if ($free !== false) {
+            $add('  disk_free: '.hostBytesLabel((int) $free));
+        }
+    } else {
+        $add('  private_home: not in a signed-in install');
+        $warn[] = 'Open Host from loader.php while signed in so the private directory is checked.';
+    }
+
+    $add('');
+    $add('libraries:');
+    $add('  ZipArchive: '.(class_exists('ZipArchive') ? 'yes' : 'MISSING'));
+    if (!class_exists('ZipArchive')) {
+        $bad[] = 'ZipArchive is missing. Enable the zip extension.';
+    }
+    $add('  sodium_sign: '.(function_exists('sodium_crypto_sign_keypair') ? 'yes' : 'MISSING'));
+    $sqlite = hostSqlite();
+    $add('  pdo_sqlite_memory: '.$sqlite);
+    if (!str_starts_with($sqlite, 'ok')) {
+        $warn[] = 'PDO SQLite could not open a memory database. The crawler needs it.';
+    }
+    $curl = function_exists('curl_version') ? curl_version() : false;
+    if (is_array($curl)) {
+        $add('  curl: '.($curl['version'] ?? '').' ssl='.($curl['ssl_version'] ?? ''));
+    }
+    if (defined('OPENSSL_VERSION_TEXT')) {
+        $add('  openssl: '.OPENSSL_VERSION_TEXT);
+    }
+    $token = getenv('OBC_GITHUB_TOKEN');
+    if (($token === false || $token === '') && isset($_SERVER['OBC_GITHUB_TOKEN']) && is_string($_SERVER['OBC_GITHUB_TOKEN'])) {
+        $token = $_SERVER['OBC_GITHUB_TOKEN'];
+    }
+    $add('  github_token_set: '.($token !== false && $token !== '' ? 'yes (value hidden)' : 'no — only required for a private repository'));
+
+    $add('');
+    $add('outbound https:');
+    foreach ([
+        'https://api.github.com/',
+        'https://codeload.github.com/',
+        'https://raw.githubusercontent.com/',
+        'https://www.blackrock.com/',
+        'https://www.asx.com.au/',
+        'https://announcements.asx.com.au/',
+        'https://asx.api.markitdigital.com/',
+        'https://www.bluescope.com/',
+        'https://www.computershare.com/',
+    ] as $url) {
+        $result = hostProbe($url);
+        $add('  '.$url.' '.$result);
+        $name = parse_url($url, PHP_URL_HOST);
+        $name = is_string($name) ? $name : $url;
+        if (str_starts_with($result, 'FAIL') && in_array($name, ['api.github.com', 'codeload.github.com'], true)) {
+            $bad[] = 'Cannot reach '.$name.'. Updates will not install.';
+        } elseif (str_starts_with($result, 'FAIL')) {
+            $warn[] = 'Cannot reach '.$name.'.';
+        }
+    }
+
+    $add('');
+    $add('blockers:');
+    $add($bad !== [] ? '  - '.implode("\n  - ", array_values(array_unique($bad))) : '  none');
+    $add('warnings:');
+    $add($warn !== [] ? '  - '.implode("\n  - ", array_values(array_unique($warn))) : '  none');
+    $add('');
+    $add('end');
+    return implode("\n", $lines)."\n";
+}
+
+function hostBytes(string $value): int {
+    $value = trim($value);
+    if ($value === '' || $value === '-1') {
+        return -1;
+    }
+    $unit = strtolower(substr($value, -1));
+    $number = (float) $value;
+    return (int) match ($unit) {
+        'g' => $number * 1024 * 1024 * 1024,
+        'm' => $number * 1024 * 1024,
+        'k' => $number * 1024,
+        default => $number,
+    };
+}
+
+function hostBytesLabel(int $bytes): string {
+    if ($bytes < 1024) {
+        return $bytes.' B';
+    }
+    if ($bytes < 1024 * 1024) {
+        return round($bytes / 1024, 1).' KB';
+    }
+    if ($bytes < 1024 * 1024 * 1024) {
+        return round($bytes / (1024 * 1024), 1).' MB';
+    }
+    return round($bytes / (1024 * 1024 * 1024), 1).' GB';
+}
+
+function hostCanWrite(string $dir): bool {
+    if (!is_dir($dir) || !is_writable($dir) || !function_exists('random_bytes')) {
+        return false;
+    }
+    try {
+        $file = $dir.'/.obc-host-'.bin2hex(random_bytes(4));
+    } catch (Throwable) {
+        return false;
+    }
+    $ok = @file_put_contents($file, 'ok') !== false;
+    if (is_file($file)) {
+        @unlink($file);
+    }
+    return $ok;
+}
+
+function hostSqlite(): string {
+    if (!extension_loaded('pdo_sqlite') || !class_exists('PDO')) {
+        return 'MISSING';
+    }
+    try {
+        $db = new PDO('sqlite::memory:');
+        $value = $db->query('SELECT 1')?->fetchColumn();
+        return (string) $value === '1' ? 'ok' : 'FAIL query';
+    } catch (Throwable $error) {
+        return 'FAIL '.$error->getMessage();
+    }
+}
+
+function hostPdfVersion(string $binary): string {
+    $pipes = [];
+    $process = @proc_open([$binary, '-v'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($process)) {
+        return 'proc_open failed';
+    }
+    $out = (string) stream_get_contents($pipes[1]).(string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($process);
+    $line = trim(strtok($out, "\n") ?: '');
+    return $line !== '' ? $line : 'no version text';
+}
+
+function hostProbe(string $url): string {
+    if (!function_exists('curl_init') || !function_exists('curl_exec')) {
+        return 'FAIL curl missing';
+    }
+    $curl = curl_init($url);
+    if ($curl === false) {
+        return 'FAIL curl init';
+    }
+    $size = 0;
+    curl_setopt_array($curl, [
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT => 8,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_USERAGENT => 'OldBoyzClub/1.0',
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_RANGE => '0-0',
+        CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$size): int {
+            $size += strlen($chunk);
+            return $size > 2048 ? 0 : strlen($chunk);
+        },
+    ]);
+    $start = microtime(true);
+    curl_exec($curl);
+    $ms = (int) round((microtime(true) - $start) * 1000);
+    $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+    $error = curl_error($curl);
+    curl_close($curl);
+    if ($status === 0) {
+        return 'FAIL '.($error !== '' ? $error : 'no response').' '.$ms.'ms';
+    }
+    return 'reachable HTTP '.$status.' '.$ms.'ms';
+}
