@@ -153,7 +153,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Start collection" in crawler and "Board coverage" in crawler
         request("?crawler=1", task="start", csrf="bad", status=403)
         assert subprocess.check_output(["php", str(loader), "--crawl"]).strip()==b"idle"
-        assert len(json.loads(request("?crawler=1&export=1"))["jobs"])==3
+        years = len(re.findall(r"\d{4}=>'", Path('public/index.php').read_text().split('const DATES', 1)[1].split(';', 1)[0]))
+        assert len(json.loads(request("?crawler=1&export=1"))["jobs"]) == years
         assert 'value="pause"' in request('?crawler=1',task='start',csrf=token(crawler,'csrf'))
         assert 'Resume' in request('?crawler=1',task='pause',csrf=token(crawler,'csrf'))
         assert subprocess.check_output(["php", str(loader), "--crawl"]).strip()==b"paused"
