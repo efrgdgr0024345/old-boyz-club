@@ -21,7 +21,7 @@ function pilotId(array $job,string $name): string {
 }
 
 function pilotStage(string $stage): string {
-    return ['ranking'=>'Year-end holdings','search'=>'Annual report search','resolve'=>'PDF link','extract'=>'Director extraction'][$stage];
+    return ['ranking'=>'Year-end holdings','search'=>'Annual report search','resolve'=>'PDF link','archive'=>'Stored report','extract'=>'Director extraction'][$stage];
 }
 
 function crawlerPage(?string $home,?string $csrf,string $nonce): void {
@@ -32,9 +32,27 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             exit('Sign in and reload the crawler.');
         }
         $action=$_POST['task'] ?? '';
-        if (!in_array($action,['start','pause','step','retry'],true)) {
+        if (!in_array($action,['start','pause','step','retry','fetch'],true)) {
             http_response_code(422);
             exit('Unknown action');
+        }
+        if ($action==='fetch') {
+            $year=(int)($_POST['year'] ?? 0);
+            $place=(int)($_POST['place'] ?? 0);
+            $job=$home ? $db->sql("SELECT * FROM jobs WHERE year=? AND place=? AND object IS NOT NULL AND object!=''",[$year,$place])->fetch() : false;
+            $config=$home ? ReportStore::load($home) : null;
+            if (!$job || !$config) {
+                http_response_code(404);
+                exit('That report is not stored.');
+            }
+            if (!ReportStore::allow($home)) {
+                http_response_code(429);
+                exit('Wait a minute before another download.');
+            }
+            header('Cache-Control: no-store');
+            header('Referrer-Policy: no-referrer');
+            header('Location: '.ReportStore::url($config,$job['object']),true,303);
+            return;
         }
         $db->command($action);
         if (isset($_GET['tick'])) {
@@ -212,7 +230,10 @@ if ($openYears && $current['status']!=='gap'): ?>
 <div class="c-profile"><a href="<?=e(PilotSource::search($selected,$year))?>" target="_blank" rel="noreferrer">ASX announcements</a>
 <?=$current['listing']?'Report matched':'Search source'?></div>
 <?php if ($current['listing']): ?><p class="c-muted"><a href="<?=e($current['listing'])?>" target="_blank" rel="noreferrer"><?=e($current['title'])?></a></p><?php endif ?>
-<?php if ($current['pdf']): ?><a href="<?=e($current['pdf']).($current['page']?'#page='.$current['page']:'')?>" target="_blank" rel="noreferrer">Annual report PDF <?=$current['page']?'· page '.$current['page']:''?></a><?php endif ?>
+<?php if (!empty($current['object']) && $csrf): ?>
+<form method="post" action="?crawler=1"><input type="hidden" name="csrf" value="<?=e($csrf)?>"><input type="hidden" name="task" value="fetch"><input type="hidden" name="year" value="<?=$year?>"><input type="hidden" name="place" value="<?=(int)$current['place']?>"><button>Download report</button></form>
+<p class="c-muted">The file address is created when you click and stops working after one minute.<?=$current['page']?' Page '.$current['page'].'.':''?></p>
+<?php elseif ($current['pdf']): ?><p class="c-muted">The stored copy is not ready yet.</p><?php endif ?>
 <?php if ($current['status']==='gap'): ?><div class="c-warning"><b>Missing · <?=pilotStage($current['stage'])?></b><br><?=e($current['reason'])?><br><?=match($current['stage']){'search'=>'PDF and director names unverified.','resolve'=>'Director names unverified until a PDF is linked.',default=>'Director names and board size remain unknown.'}?></div>
 <?php elseif ($current['people']): ?>
 <h3>Attendance table · provisional</h3>
@@ -245,14 +266,14 @@ if ($openYears && $current['status']!=='gap'): ?>
 </aside></div>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
-<p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step, waits at least a second before transfers and pauses on HTTP 401, 403 or 429. The 80 MB PDF cap and first 450 pages limit apply. No PDF is retained.</p>
+<p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step, waits at least a second before transfers and pauses on HTTP 401, 403 or 429. The 80 MB PDF cap and first 450 pages limit apply. A stored copy is kept in the private Space. The site does not publish a lasting file address.</p>
 <p>Start once here. For unattended operation schedule <code>php /path/to/loader.php --crawl</code> every minute under the hosting account, replacing the example path. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table needs Poppler pdftotext here, or the function saved on the Host page. That function downloads the PDF. This server only receives the attendance pages. Interrupted tasks resume on the next step.</p>
 <p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. These scores are independent of the reviewed network. A gap means evidence is missing, never zero directors.</p>
 </details>
 <?php if ($db): ?><details class="c-panel c-history"><summary>Collection history · includes past failures</summary>
 <?php foreach ($db->sql('SELECT events.*, jobs.symbol FROM events JOIN jobs USING(year,place) ORDER BY events.rowid DESC LIMIT 300') as $event): ?>
 <div class="c-profile"><span><?=gmdate('j M H:i',$event['at'])?> UTC · <?=e($event['symbol'] ?: 'IOZ')?> <?=$event['year']?></span>
-<a href="<?=e($event['source'])?>" target="_blank" rel="noreferrer"><?=pilotStage($event['stage'])?></a>
+<?php if (preg_match(PilotSource::PDF,$event['source'])): ?><span><?=pilotStage($event['stage'])?></span><?php else: ?><a href="<?=e($event['source'])?>" target="_blank" rel="noreferrer"><?=pilotStage($event['stage'])?></a><?php endif ?>
 <span><?=e($event['reason'] ?: number_format($event['bytes']).' bytes')?></span></div>
 <?php endforeach ?></details><?php endif ?>
 </main>

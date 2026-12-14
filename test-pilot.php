@@ -92,6 +92,35 @@ try {
         foreach (glob($readerHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);
         @rmdir($readerHome);
     }
+    $storeHome=sys_get_temp_dir().'/pilot-store-'.bin2hex(random_bytes(4));
+    mkdir($storeHome,0700);
+    try {
+        $secret=str_repeat('a',43);
+        ReportStore::save($storeHome,'sjhd8w82','syd1','DOAAAAAAAAAAAAAAAAAA',$secret);
+        expectPilot(ReportStore::configured($storeHome) && ReportStore::status($storeHome)['bucket']==='sjhd8w82');
+        try {
+            ReportStore::save($storeHome,'Bad','syd1','DOAAAAAAAAAAAAAAAAAA',$secret);
+            expectPilot(false);
+        } catch (RuntimeException $ex) {
+            expectPilot(str_contains($ex->getMessage(),'not in the expected form'));
+        }
+        $stored='';
+        $pilot3=new Pilot($storeHome,function ($url,$file) { file_put_contents($file,"%PDF-1.4\n"); },null,function ($config,$object) use (&$stored) { $stored=$object; });
+        $pilot3->sql("UPDATE run SET state='running'");
+        $pilot3->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status,pdf) VALUES(2025,1,'CBA','Bank',1,'extract','found',?)",[$pdf]);
+        $pilot3->command('step');
+        $kept=$pilot3->sql('SELECT * FROM jobs WHERE place=1')->fetch();
+        expectPilot($kept['status']==='found' && $kept['object']===$stored && str_starts_with($stored,'asx/2025/CBA/'));
+        $link=ReportStore::url(ReportStore::load($storeHome),$kept['object']);
+        expectPilot(str_contains($link,'X-Amz-Expires=60') && str_contains($link,'sjhd8w82.syd1.digitaloceanspaces.com') && !str_contains($link,$secret));
+        expectPilot(ReportStore::allow($storeHome));
+        for ($i=0;$i<5;$i++) ReportStore::allow($storeHome);
+        expectPilot(!ReportStore::allow($storeHome));
+    } finally {
+        unset($pilot3);
+        foreach (glob($storeHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);
+        @rmdir($storeHome);
+    }
     echo "Crawler dates, tables, queue, retry, cooldown and history passed.\n";
 } finally {
     unset($pilot);

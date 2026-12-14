@@ -26,6 +26,18 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             } elseif (isset($_POST['save_reader'])) {
                 RemoteRead::save($home, (string) ($_POST['api'] ?? ''), (string) ($_POST['token'] ?? ''), (string) ($_POST['secret'] ?? ''));
                 $notice = 'Reader saved in the private directory. It is not shown in the report.';
+            } elseif (isset($_POST['clear_space'])) {
+                $path = $home.'/spaces.json';
+                if (is_link($path)) {
+                    throw new RuntimeException('Refusing to remove the storage settings through a link.');
+                }
+                if (is_file($path)) {
+                    unlink($path);
+                }
+                $notice = 'Storage settings removed. Files already stored stay in the Space until you delete them there.';
+            } elseif (isset($_POST['save_space'])) {
+                ReportStore::save($home, (string) ($_POST['bucket'] ?? ''), (string) ($_POST['region'] ?? ''), (string) ($_POST['access_key'] ?? ''), (string) ($_POST['space_secret'] ?? ''));
+                $notice = 'Storage saved in the private directory. The access key is not shown in the report.';
             }
         } catch (RuntimeException $error) {
             $problem = $error->getMessage();
@@ -40,7 +52,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
     pageStart('Host', $nonce);
     echo '#host-report{width:100%;min-height:28rem;white-space:pre;overflow:auto;font:13px/1.45 ui-monospace,monospace;background:#fff;color:var(--ink);border:0;border-radius:12px;padding:16px;box-shadow:0 10px 28px #1c1c1e14}';
     pageNav('host');
-    echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token, the signing key or the reader token.</p>';
+    echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token, the signing key, the reader token or the storage secret.</p>';
     if ($notice !== '') {
         echo '<p>'.htmlspecialchars($notice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
     }
@@ -58,6 +70,18 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         echo '<p><button name="save_reader" value="1">Save reader</button></p></form>';
         if ($on) {
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_reader" value="1">Remove reader</button></form>';
+        }
+        $space = ReportStore::status($home);
+        echo '<form method="post" action="?host=1"><h2>Report storage</h2>';
+        echo '<p>'.($space ? 'A private Space is configured for '.$space['bucket'].' in '.$space['region'].'.' : 'No report storage is configured.').' Annual reports are stored there. A download link is created only when someone clicks, and it stops working after one minute. The access key stays in the private directory.</p>';
+        echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
+        echo '<p><label>Bucket<br><input name="bucket" required pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" size="32" autocomplete="off" value="sjhd8w82"></label></p>';
+        echo '<p><label>Region<br><input name="region" required pattern="atl1|ams3|blr1|fra1|lon1|nyc3|sfo2|sfo3|sgp1|syd1|tor1" size="12" autocomplete="off" value="syd1"></label></p>';
+        echo '<p><label>Access key<br><input name="access_key" required pattern="DO[A-Z0-9]{18}" size="28" autocomplete="off"></label></p>';
+        echo '<p><label>Secret<br><input name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" size="48" autocomplete="off"></label></p>';
+        echo '<p><button name="save_space" value="1">Save storage</button></p></form>';
+        if ($space) {
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_space" value="1">Remove storage settings</button></form>';
         }
     }
     echo '<p><a href="?host=1&copy=1">Plain text</a></p>';
@@ -169,6 +193,8 @@ function hostReportText(?string $home): string {
             ? 'pdftotext is not installed here. The configured function can read attendance pages from one approved ASX PDF. Names are kept only from those pages.'
             : 'pdftotext is not installed. Reviewed 2024 reports can still be checked by checksum. Names in a new annual report cannot be read.';
     }
+    $stored = is_string($home) ? ReportStore::status($home) : null;
+    $add('  pdf_storage: '.($stored ? 'configured '.$stored['bucket'].' '.$stored['region'] : 'not configured'));
 
     $add('');
     $add('writable:');

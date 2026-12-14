@@ -290,9 +290,176 @@ final class RemoteRead {
     }
 }
 
+final class ReportStore {
+    const REGIONS = 'atl1|ams3|blr1|fra1|lon1|nyc3|sfo2|sfo3|sgp1|syd1|tor1';
+
+    static function configured(?string $home): bool {
+        return is_string($home) && self::load($home)!==null;
+    }
+
+    static function load(string $home): ?array {
+        $path=$home.'/spaces.json';
+        if (is_link($path) || !is_file($path)) return null;
+        $data=json_decode((string)file_get_contents($path),true);
+        if (!is_array($data)) return null;
+        $bucket=trim((string)($data['bucket'] ?? ''));
+        $region=trim((string)($data['region'] ?? ''));
+        $key=trim((string)($data['key'] ?? ''));
+        $secret=trim((string)($data['secret'] ?? ''));
+        return self::valid($bucket,$region,$key,$secret) ? ['bucket'=>$bucket,'region'=>$region,'key'=>$key,'secret'=>$secret] : null;
+    }
+
+    static function status(string $home): ?array {
+        $config=self::load($home);
+        return $config ? ['bucket'=>$config['bucket'],'region'=>$config['region']] : null;
+    }
+
+    static function save(string $home,string $bucket,string $region,string $key,string $secret): void {
+        $bucket=trim($bucket);
+        $region=trim($region);
+        $key=trim($key);
+        $secret=trim($secret);
+        if (!self::valid($bucket,$region,$key,$secret)) throw new RuntimeException('The bucket, region, access key or secret is not in the expected form.');
+        if (is_link($home.'/spaces.json')) throw new RuntimeException('Refusing to write the storage settings through a link.');
+        $json=json_encode(['bucket'=>$bucket,'region'=>$region,'key'=>$key,'secret'=>$secret],JSON_THROW_ON_ERROR);
+        $tmp=$home.'/spaces.json.tmp';
+        if (file_put_contents($tmp,$json,LOCK_EX)!==strlen($json)) throw new RuntimeException('Could not store the storage settings.');
+        chmod($tmp,0600);
+        if (!rename($tmp,$home.'/spaces.json')) throw new RuntimeException('Could not store the storage settings.');
+    }
+
+    static function objectKey(int $year,string $symbol,string $hash): string {
+        if ($year<1990 || $year>2100 || !preg_match('/^[A-Z0-9]{2,6}$/D',$symbol) || !preg_match('/^[a-f0-9]{64}$/D',$hash)) {
+            throw new RuntimeException('The stored report name is not valid.');
+        }
+        return "asx/$year/$symbol/$hash.pdf";
+    }
+
+    static function allow(string $home): bool {
+        $path=$home.'/download-times.json';
+        if (is_link($path)) return false;
+        $now=time();
+        $times=[];
+        if (is_file($path)) {
+            $decoded=json_decode((string)file_get_contents($path),true);
+            if (is_array($decoded)) foreach ($decoded as $time) if (is_int($time) && $time>$now-60) $times[]=$time;
+        }
+        if (count($times)>=6) return false;
+        $times[]=$now;
+        $json=json_encode($times,JSON_THROW_ON_ERROR);
+        $tmp=$path.'.tmp';
+        if (file_put_contents($tmp,$json,LOCK_EX)!==strlen($json)) return false;
+        chmod($tmp,0600);
+        return rename($tmp,$path);
+    }
+
+    static function url(array $config,string $object): string {
+        self::knownObject($object);
+        $host=$config['bucket'].'.'.$config['region'].'.digitaloceanspaces.com';
+        $amz=gmdate('Ymd\THis\Z');
+        $date=gmdate('Ymd');
+        $scope=$date.'/'.$config['region'].'/s3/aws4_request';
+        $query=self::query([
+            'X-Amz-Algorithm'=>'AWS4-HMAC-SHA256',
+            'X-Amz-Credential'=>$config['key'].'/'.$scope,
+            'X-Amz-Date'=>$amz,
+            'X-Amz-Expires'=>'60',
+            'X-Amz-SignedHeaders'=>'host',
+        ]);
+        $canonical="GET\n/".self::encodePath($object)."\n$query\nhost:$host\n\nhost\nUNSIGNED-PAYLOAD";
+        $signature=self::sign($config['secret'],$config['region'],$date,"AWS4-HMAC-SHA256\n$amz\n$scope\n".hash('sha256',$canonical));
+        return "https://$host/".self::encodePath($object).'?'.$query.'&X-Amz-Signature='.$signature;
+    }
+
+    static function put(array $config,string $object,string $file,array $labels): void {
+        self::knownObject($object);
+        if (!is_file($file)) throw new RuntimeException('The report could not be stored.');
+        $hash=hash_file('sha256',$file);
+        $host=$config['bucket'].'.'.$config['region'].'.digitaloceanspaces.com';
+        $amz=gmdate('Ymd\THis\Z');
+        $date=gmdate('Ymd');
+        $scope=$date.'/'.$config['region'].'/s3/aws4_request';
+        $name=rawurlencode(trim((string)($labels['name'] ?? '')));
+        if ($name==='') $name='report';
+        $headers=[
+            'content-disposition'=>'attachment; filename="'.$labels['symbol'].'-'.$labels['year'].'.pdf"',
+            'content-type'=>'application/pdf',
+            'host'=>$host,
+            'x-amz-content-sha256'=>$hash,
+            'x-amz-date'=>$amz,
+            'x-amz-meta-name'=>$name,
+            'x-amz-meta-sha256'=>$hash,
+            'x-amz-meta-symbol'=>(string)$labels['symbol'],
+            'x-amz-meta-year'=>(string)$labels['year'],
+        ];
+        ksort($headers);
+        $canonicalHeaders='';
+        foreach ($headers as $key=>$value) $canonicalHeaders.=$key.':'.trim($value)."\n";
+        $signed=implode(';',array_keys($headers));
+        $canonical="PUT\n/".self::encodePath($object)."\n\n$canonicalHeaders\n$signed\n$hash";
+        $signature=self::sign($config['secret'],$config['region'],$date,"AWS4-HMAC-SHA256\n$amz\n$scope\n".hash('sha256',$canonical));
+        $auth='AWS4-HMAC-SHA256 Credential='.$config['key']."/$scope, SignedHeaders=$signed, Signature=$signature";
+        $handle=fopen($file,'rb');
+        if (!$handle) throw new RuntimeException('The report could not be stored.');
+        $curl=curl_init("https://$host/".self::encodePath($object));
+        curl_setopt_array($curl,[
+            CURLOPT_UPLOAD=>true, CURLOPT_INFILE=>$handle, CURLOPT_INFILESIZE=>filesize($file),
+            CURLOPT_HTTPHEADER=>[
+                'Authorization: '.$auth,
+                'Content-Type: application/pdf',
+                'Content-Disposition: '.$headers['content-disposition'],
+                'x-amz-content-sha256: '.$hash,
+                'x-amz-date: '.$amz,
+                'x-amz-meta-name: '.$name,
+                'x-amz-meta-sha256: '.$hash,
+                'x-amz-meta-symbol: '.$labels['symbol'],
+                'x-amz-meta-year: '.$labels['year'],
+            ],
+            CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS, CURLOPT_TIMEOUT=>60, CURLOPT_CONNECTTIMEOUT=>10,
+            CURLOPT_FOLLOWLOCATION=>false, CURLOPT_RETURNTRANSFER=>true,
+        ]);
+        curl_exec($curl);
+        $status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);
+        fclose($handle);
+        if ($status!==200) throw new RuntimeException('The report could not be stored.');
+    }
+
+    private static function knownObject(string $object): void {
+        if (!preg_match('~^asx/[0-9]{4}/[A-Z0-9]{2,6}/[a-f0-9]{64}\.pdf$~D',$object)) {
+            throw new RuntimeException('Unknown stored report.');
+        }
+    }
+
+    private static function valid(string $bucket,string $region,string $key,string $secret): bool {
+        return preg_match('/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/D',$bucket)===1
+            && preg_match('/^('.self::REGIONS.')$/D',$region)===1
+            && preg_match('/^DO[A-Z0-9]{18}$/D',$key)===1
+            && preg_match('~^[A-Za-z0-9+/]{40,80}$~D',$secret)===1;
+    }
+
+    private static function sign(string $secret,string $region,string $date,string $request): string {
+        $dateKey=hash_hmac('sha256',$date,'AWS4'.$secret,true);
+        $regionKey=hash_hmac('sha256',$region,$dateKey,true);
+        $serviceKey=hash_hmac('sha256','s3',$regionKey,true);
+        $signing=hash_hmac('sha256','aws4_request',$serviceKey,true);
+        return hash_hmac('sha256',$request,$signing);
+    }
+
+    private static function query(array $pairs): string {
+        ksort($pairs);
+        $encoded=[];
+        foreach ($pairs as $key=>$value) $encoded[]=rawurlencode($key).'='.rawurlencode((string)$value);
+        return implode('&',$encoded);
+    }
+
+    private static function encodePath(string $object): string {
+        return implode('/',array_map('rawurlencode',explode('/',$object)));
+    }
+}
+
 final class Pilot {
     public PDO $db;
-    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null) {
+    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null) {
         if (is_link($home.'/coverage.sqlite') || is_link($home.'/coverage.lock')) throw new RuntimeException('Unsafe crawler storage');
         $this->db = new PDO('sqlite:'.$home.'/coverage.sqlite',null,null,[
             PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
@@ -309,6 +476,8 @@ final class Pilot {
         ");
         $names=array_column($this->db->query('PRAGMA table_info(jobs)')->fetchAll(),'name');
         if (!in_array('remote',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN remote TEXT');
+        if (!in_array('object',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN object TEXT');
+        if (!in_array('archive_after',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN archive_after INTEGER DEFAULT 0');
         foreach (PilotSource::DATES as $year=>$date) $this->sql("INSERT OR IGNORE INTO jobs(year,place,stage) VALUES(?,0,'ranking')",[$year]);
     }
 
@@ -344,6 +513,11 @@ final class Pilot {
                 return;
             }
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
+            $held=$this->canStore() ? $this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch() : false;
+            if ($held) {
+                $this->storeFinished($held);
+                return;
+            }
             $job=$this->sql("SELECT * FROM jobs WHERE status='pending' ORDER BY place=0 DESC,year DESC,place LIMIT 1")->fetch();
             if ($job) $this->process($job);
             if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status IN ('pending','running')")->fetchColumn()) {
@@ -359,6 +533,7 @@ final class Pilot {
             'ranking'=>PilotSource::FUND.PilotSource::DATES[$year],
             'search'=>PilotSource::search($job['symbol'],$year),
             'resolve'=>$job['listing'],
+            'archive'=>$job['pdf'],
             'extract'=>$job['pdf']
         };
         $this->sql("UPDATE jobs SET status='running',checked=? WHERE year=? AND place=?",[time(),$year,$place]);
@@ -415,6 +590,13 @@ final class Pilot {
                     break;
                 case 'resolve':
                     $data['pdf']=PilotSource::pdfLink(file_get_contents($file));
+                    $next=$this->canStore() ? 'archive' : 'extract';
+                    break;
+                case 'archive':
+                    if (file_get_contents($file,false,null,0,5)!=='%PDF-') throw new RuntimeException('Document is not a PDF');
+                    $data['digest']=$hash;
+                    $data['object']=$this->storeFile($file,$hash,$job);
+                    $data['archive_after']=0;
                     $next='extract';
                     break;
                 case 'extract':
@@ -448,5 +630,55 @@ final class Pilot {
             $this->sql('INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)',[$year,$place,$stage,$status,$reason,time(),$url,$hash,$size]);
             $this->db->commit();
         } catch(Throwable $error) { $this->db->rollBack(); throw $error; }
+    }
+
+    private function canStore(): bool {
+        return $this->archive!==null || ReportStore::configured($this->home);
+    }
+
+    private function storeFile(string $file,string $hash,array $job): string {
+        $existing=$this->sql("SELECT object FROM jobs WHERE digest=? AND object IS NOT NULL AND object!='' LIMIT 1",[$hash])->fetchColumn();
+        if (is_string($existing) && $existing!=='') return $existing;
+        $config=ReportStore::load($this->home) ?? [];
+        if (!$config && $this->archive===null) throw new RuntimeException('Report storage is not configured.');
+        $object=ReportStore::objectKey((int)$job['year'],(string)$job['symbol'],$hash);
+        $labels=['symbol'=>$job['symbol'],'year'=>(string)$job['year'],'name'=>(string)($job['name'] ?? ''),'sha256'=>$hash];
+        if ($this->archive) ($this->archive)($config,$object,$file,$labels);
+        else ReportStore::put($config,$object,$file,$labels);
+        return $object;
+    }
+
+    private function storeFinished(array $job): void {
+        $year=$job['year'];
+        $place=$job['place'];
+        $file=$this->home.'/pilot-'.bin2hex(random_bytes(8));
+        $hash=null;
+        $size=0;
+        $reason=null;
+        $status='gap';
+        $object=null;
+        try {
+            ($this->transfer)($job['pdf'],$file);
+            if (file_get_contents($file,false,null,0,5)!=='%PDF-') throw new RuntimeException('Document is not a PDF');
+            $hash=hash_file('sha256',$file);
+            $size=filesize($file);
+            if (is_string($job['digest'] ?? null) && $job['digest']!=='' && !hash_equals($job['digest'],$hash)) {
+                throw new RuntimeException('Stored file did not match the report already read.');
+            }
+            $object=$this->storeFile($file,$hash,$job);
+            $status='found';
+        } catch (Throwable $error) {
+            $reason=$error instanceof RuntimeException ? $error->getMessage() : 'The report could not be stored.';
+            if (in_array($error->getCode(),[401,403,429],true)) $this->sql("UPDATE run SET state='paused',pause_until=?",[time()+900]);
+        } finally {
+            if (is_file($file)) unlink($file);
+        }
+        $this->db->beginTransaction();
+        try {
+            if ($object) $this->sql('UPDATE jobs SET object=?, digest=COALESCE(digest, ?), archive_after=0, checked=? WHERE year=? AND place=?',[$object,$hash,time(),$year,$place]);
+            else $this->sql('UPDATE jobs SET archive_after=?, checked=? WHERE year=? AND place=?',[time()+900,time(),$year,$place]);
+            $this->sql('INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)',[$year,$place,'archive',$status,$reason,time(),$job['pdf'],$hash,$size]);
+            $this->db->commit();
+        } catch (Throwable $error) { $this->db->rollBack(); throw $error; }
     }
 }
