@@ -70,7 +70,7 @@ try {
         ['https://announcements.asx.com.au/asxpdf/20250101/pdf/report.pdf',$result['people'],str_repeat('a',64)]);
     $pilot->sql("UPDATE jobs SET stage='extract',pdf=(SELECT pdf FROM jobs WHERE year=2025 AND place=1) WHERE year=2025 AND place=2");
     $pilot->command('step');
-    expectPilot(count($requests)===34 && str_contains($pilot->jobs()[2]['reason'],'already retrieved'));
+    expectPilot(count($requests)===$queued+1 && str_contains($pilot->jobs()[2]['reason'],'already retrieved'));
     expectPilot(count(pilotGraph($pilot->jobs()))===5);
     expectPilot(PilotSource::attendance([$table],[48])['page']===48);
     $readerHome=sys_get_temp_dir().'/pilot-reader-'.bin2hex(random_bytes(4));
