@@ -11,5 +11,11 @@ jobs:
         run: for file in *.php public/*.php; do php -l "$file" || exit 1; done
       - name: Build
         run: php build.php && git diff --exit-code -- public/index.php && php manifest.php | diff release-manifest.json -
-      - name: Tests
-        run: php test-network.php && php test-cache.php && php test-pilot.php && python3 test-loader.py
+      - name: Network test
+        run: php test-network.php
+      - name: Cache test
+        run: php test-cache.php
+      - name: Crawler test
+        run: php test-pilot.php
+      - name: Loader test
+        run: python3 test-loader.py
