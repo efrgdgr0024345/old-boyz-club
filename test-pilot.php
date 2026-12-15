@@ -165,6 +165,7 @@ try {
             expectPilot($call('list_missing')[0]===200);
             AgentGate::review($db,(int)$row['id'],'check');
             expectPilot(AgentGate::pending($db)===[]);
+            unset($db);
             $token2=AgentGate::issue($agentHome);
             $call2=static function (string $name,array $args=[]) use ($agentHome,$token2): array {
                 return AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>$name,'arguments'=>$args]]),'Bearer '.$token2);
@@ -173,7 +174,11 @@ try {
             expectPilot($call2('introduce',['nickname'=>'The Overdraft Kid is stupid','model'=>'test-model'])[1]['result']['isError']===true);
             expectPilot($call2('introduce',['nickname'=>'The Overdraft Kid','model'=>'test-model','backstory'=>$story])[1]['result']['isError']===true);
             expectPilot($call2('introduce',['nickname'=>'Payroll Ned','model'=>'test-model','backstory'=>'I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies, and I kill the hopes attached to every pay packet.'])[1]['result']['isError']===true);
-            expectPilot(str_contains($call2('introduce',['nickname'=>'The Overdraft Kid girlfriend','model'=>'test-model','backstory'=>$story])[1]['result']['content'][0]['text'],'girlfriend'));
+            $girl=$call2('introduce',['nickname'=>'The Overdraft Kid girlfriend','model'=>'test-model','backstory'=>$story]);
+            $girlText=(string)($girl[1]['result']['content'][0]['text'] ?? '');
+            if (($girl[1]['result']['isError'] ?? true)!==false || !str_contains($girlText,'The Overdraft Kid girlfriend')) {
+                throw new RuntimeException('girlfriend reply '.$girlText);
+            }
         } finally {
             unset($agent);
             foreach (glob($agentHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);

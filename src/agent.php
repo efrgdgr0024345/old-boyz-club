@@ -41,6 +41,7 @@ final class AgentGate {
     static function open(string $home): PDO {
         if (is_link($home.'/coverage.sqlite')) throw new RuntimeException('Unsafe crawler storage');
         $db=new PDO('sqlite:'.$home.'/coverage.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+        $db->exec('PRAGMA busy_timeout=5000');
         $db->exec("CREATE TABLE IF NOT EXISTS agent_intake (
             id INTEGER PRIMARY KEY, year INTEGER NOT NULL, symbol TEXT NOT NULL, note TEXT NOT NULL,
             pdf TEXT, flag TEXT NOT NULL DEFAULT 'added by agent', status TEXT NOT NULL DEFAULT 'unchecked', created INTEGER NOT NULL,
@@ -168,7 +169,7 @@ final class AgentGate {
         if (preg_match('/\b(idiot|stupid|dumb|moron|loser|ugly|pathetic|hate|hated|useless|fool|trash|garbage|coward|nasty|gross|lazy|worst|suck|sucks)\b/i',$nickname)) {
             throw new RuntimeException('Keep the joke kind. Do not insult the person. A silly detail such as girlfriend or wifes password is fine.');
         }
-        if (!preg_match("/^[A-Za-z][A-Za-z .'-]{2,58}$/",$nickname) || !str_contains($nickname,' ') || preg_match('/\b(gpt|claude|gemini|llama|openai|anthropic|chatgpt|assistant|agent|bot|model)\b/i',$nickname)) {
+        if (!preg_match('/^[A-Za-z][A-Za-z \'.-]{2,58}$/',$nickname) || !str_contains($nickname,' ') || preg_match('/\b(gpt|claude|gemini|llama|openai|anthropic|chatgpt|assistant|agent|bot|model)\b/i',$nickname)) {
             throw new RuntimeException('Choose your own nickname in the old bank-robber style, such as Ned Kelly, Willie Sutton or The Overdraft Kid. A model name is not a nickname.');
         }
         $backstory=trim(preg_replace('/\s+/',' ',(string)($args['backstory'] ?? '')) ?? '');
