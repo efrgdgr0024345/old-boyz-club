@@ -521,7 +521,7 @@ final class Pilot {
         $this->db = new PDO('sqlite:'.$home.'/coverage.sqlite',null,null,[
             PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
         ]);
-        $this->db->exec("PRAGMA busy_timeout=5000;
+        $this->db->exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
             CREATE TABLE IF NOT EXISTS run(id INTEGER PRIMARY KEY, state TEXT, pause_until INTEGER DEFAULT 0);
             INSERT OR IGNORE INTO run(id,state) VALUES(1,'idle');
             CREATE TABLE IF NOT EXISTS jobs(

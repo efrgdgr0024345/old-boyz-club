@@ -139,6 +139,7 @@ try {
             $agent=new Pilot($agentHome,static function () { throw new RuntimeException('no network'); });
             $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status,reason) VALUES(2025,1,'CBA','Bank',1,'search','gap','No table')");
             $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status) VALUES(2025,2,'BHP','Miner',1,'extract','found')");
+            unset($agent);
             $call=static function (string $name,array $args=[]) use ($agentHome,$token): array {
                 return AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>$name,'arguments'=>$args]]), 'Bearer '.$token);
             };
