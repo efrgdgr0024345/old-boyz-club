@@ -167,9 +167,10 @@ try {
             $call2=static function (string $name,array $args=[]) use ($agentHome,$token2): array {
                 return AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>$name,'arguments'=>$args]]),'Bearer '.$token2);
             };
-            expectPilot($call2('introduce',['nickname'=>'Payroll Ned 2','model'=>'test-model'])[1]['result']['isError']===true);
+            expectPilot($call2('introduce',['nickname'=>'The Overdraft Kid 2','model'=>'test-model'])[1]['result']['isError']===true);
+            expectPilot($call2('introduce',['nickname'=>'The Overdraft Kid is stupid','model'=>'test-model'])[1]['result']['isError']===true);
             expectPilot($call2('introduce',['nickname'=>'The Overdraft Kid','model'=>'test-model'])[1]['result']['isError']===true);
-            expectPilot(str_contains($call2('introduce',['nickname'=>'The Overdraft Kid 2','model'=>'test-model'])[1]['result']['content'][0]['text'],'The Overdraft Kid 2'));
+            expectPilot(str_contains($call2('introduce',['nickname'=>'The Overdraft Kid girlfriend','model'=>'test-model'])[1]['result']['content'][0]['text'],'girlfriend'));
         } finally {
             unset($agent);
             foreach (glob($agentHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);

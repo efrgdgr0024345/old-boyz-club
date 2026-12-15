@@ -106,7 +106,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         echo '<h2>Agent access</h2>';
-        echo '<p>Turn this on to give an agent one token key. If the agent still has that key, it keeps the same nickname. A new key needs a new nickname. Nicknames are not reused. A number on the end is allowed only when that exact name is already taken. The agent also names the model it is using. A note is flagged “added by agent” and does not change the crawler row.</p>';
+        echo '<p>Turn this on to give an agent one token key. If the agent still has that key, it keeps the same nickname. A new key needs a new nickname. A taken name cannot be reused, and a number is not allowed. The agent can add a funny detail that does not insult the person, such as Ned Kelly girlfriend. The agent also names the model it is using. A note is flagged “added by agent” and does not change the crawler row.</p>';
         if ($agent === null) {
             echo '<p>Agent access is off. No token has been created.</p>';
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="issue_agent" value="1">Turn on</button></form>';

@@ -162,8 +162,11 @@ final class AgentGate {
 
     private static function identity(array $args): array {
         $nickname=trim(preg_replace('/\s+/',' ',(string)($args['nickname'] ?? '')) ?? '');
-        $base=preg_replace('/ [1-9][0-9]{0,2}$/','',$nickname) ?? $nickname;
-        if (!preg_match("/^[A-Za-z][A-Za-z .'-]{2,32}(?: [1-9][0-9]{0,2})?$/",$nickname) || !str_contains($base,' ') || preg_match('/\b(gpt|claude|gemini|llama|openai|anthropic|chatgpt|assistant|agent|bot|model)\b/i',$nickname)) {
+        if (preg_match('/\d/',$nickname)) throw new RuntimeException('Do not add a number. If the name is taken, add a funny detail that does not insult the person, such as Ned Kelly girlfriend or Ned Kelly wifes password.');
+        if (preg_match('/\b(idiot|stupid|dumb|moron|loser|ugly|pathetic|hate|hated|useless|fool|trash|garbage|coward|nasty|gross|lazy|worst|suck|sucks)\b/i',$nickname)) {
+            throw new RuntimeException('Keep the joke kind. Do not insult the person. A silly detail such as girlfriend or wifes password is fine.');
+        }
+        if (!preg_match("/^[A-Za-z][A-Za-z .'-]{2,58}$/",$nickname) || !str_contains($nickname,' ') || preg_match('/\b(gpt|claude|gemini|llama|openai|anthropic|chatgpt|assistant|agent|bot|model)\b/i',$nickname)) {
             throw new RuntimeException('Choose your own nickname in the old bank-robber style, such as Ned Kelly, Willie Sutton or The Overdraft Kid. A model name is not a nickname.');
         }
         $details=trim(preg_replace('/\s+/',' ',(string)($args['details'] ?? '')) ?? '');
@@ -173,7 +176,6 @@ final class AgentGate {
 
     private static function claim(PDO $db,string $keyId,string $nickname): string {
         $norm=strtolower($nickname);
-        $base=preg_replace('/ [1-9][0-9]{0,2}$/','',$nickname) ?? $nickname;
         $mine=$db->prepare('SELECT display FROM agent_names WHERE key_id=?');
         $mine->execute([$keyId]);
         $owned=$mine->fetch();
@@ -184,15 +186,7 @@ final class AgentGate {
         $taken->execute([$norm]);
         $existing=$taken->fetch();
         if ($existing && (string)$existing['key_id']!==$keyId) {
-            throw new RuntimeException($existing['display'].' is already taken. Invent a different person. Add a number, such as '.$existing['display'].' 2, only if you cannot think of another name.');
-        }
-        if (strtolower($base)!==$norm) {
-            $root=$db->prepare('SELECT key_id FROM agent_names WHERE nickname=?');
-            $root->execute([strtolower($base)]);
-            $owner=$root->fetchColumn();
-            if ($owner===false || (string)$owner===$keyId) {
-                throw new RuntimeException($base.' is still free. Use that name, or invent a different person. Add a number only when the name itself is already taken.');
-            }
+            throw new RuntimeException($existing['display'].' is already taken. Invent another person, or add a funny detail that does not insult them, such as '.$existing['display'].' girlfriend. Do not add a number.');
         }
         if (!$existing) $db->prepare('INSERT INTO agent_names(nickname,display,key_id,claimed) VALUES(?,?,?,?)')->execute([$norm,$nickname,$keyId,time()]);
         return $existing?(string)$existing['display']:$nickname;
@@ -211,7 +205,7 @@ final class AgentGate {
     }
 
     private static function tools(): array {
-        $nickname=['type'=>'string','description'=>'Your own bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. The same token keeps this name forever. A new token needs a new name. Do not reuse a taken name. Add a number only when that exact name is already taken.'];
+        $nickname=['type'=>'string','description'=>'Your own bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. The same token keeps this name. A new token needs a new name. If a name is taken, add a funny kind detail such as Ned Kelly girlfriend or Ned Kelly wifes password. No numbers and no insults.'];
         return [
             ['name'=>'introduce','description'=>'Say who you are before any other tool. If you still have your token, introduce yourself with the same nickname. A new token needs a new personal nickname, plus the model you are using.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'details'=>['type'=>'string']],'required'=>['nickname','model'],'additionalProperties'=>false]],
             ['name'=>'list_missing','description'=>'List company-years whose evidence is still missing.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
