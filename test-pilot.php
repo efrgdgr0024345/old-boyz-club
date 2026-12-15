@@ -137,19 +137,29 @@ try {
             $token=AgentGate::issue($agentHome);
             expectPilot(AgentGate::configured($agentHome) && !str_contains((string)file_get_contents($agentHome.'/mcp.json'),$token));
             $agent=new Pilot($agentHome,static function () { throw new RuntimeException('no network'); });
-            $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status) VALUES(2025,1,'CBA','Bank',1,'search','gap')");
+            $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status,reason) VALUES(2025,1,'CBA','Bank',1,'search','gap','No table')");
             $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status) VALUES(2025,2,'BHP','Miner',1,'extract','found')");
+            $call=static function (string $name,array $args=[]) use ($agentHome,$token): array {
+                return AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>$name,'arguments'=>$args]]), 'Bearer '.$token);
+            };
+            expectPilot($call('list_missing')[1]['result']['isError']===true);
+            expectPilot($call('introduce',['nickname'=>'Claude','model'=>'claude'])[1]['result']['isError']===true);
+            $hello=$call('introduce',['nickname'=>'The Overdraft Kid','model'=>'test-model','details'=>'Looks for missing reports']);
+            expectPilot($hello[0]===200 && str_contains($hello[1]['result']['content'][0]['text'],'The Overdraft Kid'));
+            expectPilot(str_contains($call('list_missing')[1]['result']['content'][0]['text'],'CBA'));
+            expectPilot(str_contains($call('list_errors')[1]['result']['content'][0]['text'],'No table'));
+            $added=$call('insert_for_review',['year'=>2025,'symbol'=>'CBA','note'=>'A report link to check','pdf'=>'https://announcements.asx.com.au/asxpdf/example.pdf']);
+            expectPilot(str_contains($added[1]['result']['content'][0]['text'],'added by agent'));
             $db=AgentGate::open($agentHome);
-            expectPilot(count(AgentGate::missing($db))===1 && AgentGate::missing($db)[0]['symbol']==='CBA');
-            $id=AgentGate::propose($db,2025,'CBA','A report link to check','https://announcements.asx.com.au/asxpdf/example.pdf');
             $row=$db->query('SELECT * FROM agent_intake')->fetch();
-            expectPilot((int)$row['id']===$id && $row['flag']==='added by agent' && $row['status']==='unchecked');
-            try { AgentGate::propose($db,2025,'BHP','already found',''); expectPilot(false); }
-            catch (RuntimeException $ex) { expectPilot(str_contains($ex->getMessage(),'not a missing')); }
-            [$code,$payload]=AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'list_missing','arguments'=>(object)[]]]),'Bearer '.$token);
-            expectPilot($code===200 && str_contains($payload['result']['content'][0]['text'],'CBA'));
+            expectPilot($row['nickname']==='The Overdraft Kid' && $row['model']==='test-model' && $row['flag']==='added by agent');
+            expectPilot($call('insert_for_review',['year'=>2025,'symbol'=>'BHP','note'=>'already found'])[1]['result']['isError']===true);
             expectPilot(AgentGate::dispatch($agentHome,'{}','Bearer '.str_repeat('ab',32))[0]===401);
-            AgentGate::review($db,$id,'check');
+            AgentGate::setEnabled($agentHome,false);
+            expectPilot($call('list_errors')[0]===403);
+            AgentGate::setEnabled($agentHome,true);
+            expectPilot($call('list_missing')[0]===200);
+            AgentGate::review($db,(int)$row['id'],'check');
             expectPilot(AgentGate::pending($db)===[]);
         } finally {
             unset($agent);
