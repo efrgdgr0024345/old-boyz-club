@@ -68,7 +68,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         return;
     }
     pageStart('Host', $nonce);
-    echo '#host-report{width:100%;min-height:28rem;white-space:pre;overflow:auto;font:13px/1.45 ui-monospace,monospace;background:#fff;color:var(--ink);border:0;border-radius:12px;padding:16px;box-shadow:0 10px 28px #1c1c1e14}';
+    echo '#host-report{width:100%;min-height:28rem;white-space:pre;overflow:auto;font:13px/1.45 ui-monospace,monospace;background:#f6f6f8;color:var(--ink);border:0;border-radius:12px;padding:16px;box-shadow:none}';
     pageNav('host');
     echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token, the signing key, the reader token or the storage secret.</p>';
     if ($notice !== '') {
@@ -79,18 +79,18 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
     }
     if (is_string($home) && $home !== '' && is_string($csrf)) {
         $on = RemoteRead::configured($home);
-        echo '<form method="post" action="?host=1"><h2>Attendance reader</h2>';
+        echo '<form class="sheet" method="post" action="?host=1"><h2>Attendance reader</h2>';
         echo '<p>'.($on ? 'A function is configured. It is used only when this server has no pdftotext.' : 'No function is configured.').' Paste the DigitalOcean action address, its API token and the reader secret. The token stays in the private directory.</p>';
         echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
-        echo '<p><label>Action address<br><input name="api" required pattern="https://faas-[a-z0-9-]+\\.doserverless\\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}" size="72" autocomplete="off"></label></p>';
-        echo '<p><label>API token<br><input name="token" required size="72" autocomplete="off"></label></p>';
-        echo '<p><label>Reader secret<br><input name="secret" required pattern="[A-Za-z0-9]{16,80}" size="40" autocomplete="off"></label></p>';
+        echo '<p><label class="field">Action address<br><input name="api" required pattern="https://faas-[a-z0-9-]+\\.doserverless\\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}" autocomplete="off"></label></p>';
+        echo '<p><label class="field">API token<br><input name="token" required autocomplete="off"></label></p>';
+        echo '<p><label class="field">Reader secret<br><input name="secret" required pattern="[A-Za-z0-9]{16,80}" autocomplete="off"></label></p>';
         echo '<p><button name="save_reader" value="1">Save reader</button></p></form>';
         if ($on) {
-            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_reader" value="1">Remove reader</button></form>';
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button class="danger" name="clear_reader" value="1">Remove reader</button></form>';
         }
         $space = ReportStore::status($home);
-        echo '<form method="post" action="?host=1"><h2>Report storage</h2>';
+        echo '<form class="sheet" method="post" action="?host=1"><h2>Report storage</h2>';
         if ($space) {
             echo '<p><b>Saved.</b> Bucket '.htmlspecialchars($space['bucket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').', region '.htmlspecialchars($space['region'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').', access key '.htmlspecialchars($space['key'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'. The secret stays in the private directory and is not shown again.</p>';
             echo '<p>To replace it, enter the new access key and secret below, then Save storage. To remove it from this website, use Delete storage settings. Files already in the Space are not deleted.</p>';
@@ -98,17 +98,17 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '<p>No report storage is configured. Annual reports are stored in a private Space. A download link is created only when someone clicks, and it stops working after one minute.</p>';
         }
         echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
-        echo '<p><label>Bucket<br><input name="bucket" required pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" size="32" autocomplete="off" value="'.htmlspecialchars($space['bucket'] ?? 'sjhd8w82', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
-        echo '<p><label>Region<br><input name="region" required pattern="atl1|ams3|blr1|fra1|lon1|nyc3|sfo2|sfo3|sgp1|syd1|tor1" size="12" autocomplete="off" value="'.htmlspecialchars($space['region'] ?? 'syd1', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
-        echo '<p><label>Access key<br><input name="access_key" required pattern="DO[A-Z0-9]{18}" size="28" autocomplete="off" value="'.htmlspecialchars($space['key'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
-        echo '<p><label>Secret<br><input name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" size="48" autocomplete="off" placeholder="Not shown. Paste a new secret to replace it."></label></p>';
+        echo '<p><label class="field">Bucket<br><input name="bucket" required pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" autocomplete="off" value="'.htmlspecialchars($space['bucket'] ?? 'sjhd8w82', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
+        echo '<p><label class="field">Region<br><input name="region" required pattern="atl1|ams3|blr1|fra1|lon1|nyc3|sfo2|sfo3|sgp1|syd1|tor1" autocomplete="off" value="'.htmlspecialchars($space['region'] ?? 'syd1', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
+        echo '<p><label class="field">Access key<br><input name="access_key" required pattern="DO[A-Z0-9]{18}" autocomplete="off" value="'.htmlspecialchars($space['key'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
+        echo '<p><label class="field">Secret<br><input name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" autocomplete="off" placeholder="Not shown. Paste a new secret to replace it."></label></p>';
         echo '<p><button name="save_space" value="1">Save storage</button></p></form>';
         if ($space) {
-            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_space" value="1">Delete storage settings</button></form>';
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button class="danger" name="clear_space" value="1">Delete storage settings</button></form>';
         }
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        echo '<h2>Agent access</h2>';
+        echo '<section class="sheet"><h2>Agent access</h2>';
         echo '<p>Open the door, then send an agent to the <a href="?agents=1">Agents</a> page. That page tells the agent how to sign up. Each agent gets its own token, which is shown to the agent once and is not stored here in plain text. Turn the door off to stop every agent. A note is flagged “added by agent” and does not change the crawler row.</p>';
         if ($agent === null) {
             echo '<p>The door is closed. No agent can sign up.</p>';
@@ -122,12 +122,13 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '</form>';
             foreach ($agent['agents'] as $one) {
                 echo '<form method="post" action="?host=1"><p>'.($one['nickname']!==''?$h($one['nickname']):'Not signed up').' · '.$h($one['model']).' · key '.$h($one['key_id']).'</p>';
-                echo '<input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="key_id" value="'.$h($one['key_id']).'"><button name="revoke_agent" value="1">Revoke</button></form>';
+                echo '<input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="key_id" value="'.$h($one['key_id']).'"><button class="danger" name="revoke_agent" value="1">Revoke</button></form>';
             }
-            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="clear_agent" value="1">Remove agent access</button></form>';
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button class="danger" name="clear_agent" value="1">Remove agent access</button></form>';
         }
+        echo '</section>';
         $notes = AgentGate::pending(AgentGate::open($home));
-        echo '<h2>Waiting for a person</h2>';
+        echo '<section class="sheet"><h2>Waiting for a person</h2>';
         if ($notes === []) {
             echo '<p>No unchecked agent notes.</p>';
         }
@@ -137,11 +138,12 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '<br>'.$h((string)$note['note']);
             if (is_string($note['pdf']) && $note['pdf']!=='') echo '<br>'.$h($note['pdf']);
             echo '</p><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="note_id" value="'.(int)$note['id'].'"><input type="hidden" name="review_agent" value="1">';
-            echo '<button name="decision" value="check">Mark checked</button> <button name="decision" value="discard">Discard</button></form>';
+            echo '<button name="decision" value="check">Mark checked</button> <button class="danger" name="decision" value="discard">Discard</button></form>';
         }
+        echo '</section>';
     }
-    echo '<p><a href="?host=1&copy=1">Plain text</a></p>';
-    echo '<textarea id="host-report" readonly>'.htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</textarea></main>';
+    echo '<section class="sheet"><h2>Host report</h2><p><a href="?host=1&copy=1">Plain text</a></p>';
+    echo '<textarea id="host-report" readonly>'.htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</textarea></section></main>';
 }
 
 function hostReportText(?string $home): string {
@@ -152,7 +154,7 @@ function hostReportText(?string $home): string {
         $lines[] = $line;
     };
 
-    $add('Old Boyz Club host report');
+    $add('Boys in the real hood host report');
     $add('generated: '.gmdate('c'));
     $add('');
 
