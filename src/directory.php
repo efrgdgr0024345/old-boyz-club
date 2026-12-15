@@ -186,6 +186,10 @@ foreach ($snapshot as $item) {
     if (isset($item['ticker'])) $boards[$item['ticker']] = $item['board'];
 }
 $hosted = defined('OBC_DIRECTORY');
+if (defined('OBC_MCP')) {
+    AgentGate::serve(isset($home) && is_string($home) ? $home : '');
+    return;
+}
 $styleNonce ??= base64_encode(random_bytes(18));
 $usingSaved = false;
 $notice = '';

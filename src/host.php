@@ -38,6 +38,15 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             } elseif (isset($_POST['save_space'])) {
                 ReportStore::save($home, (string) ($_POST['bucket'] ?? ''), (string) ($_POST['region'] ?? ''), (string) ($_POST['access_key'] ?? ''), (string) ($_POST['space_secret'] ?? ''));
                 $notice = 'Storage saved. The secret is not shown again. The bucket, region and access key are shown below.';
+            } elseif (isset($_POST['issue_agent'])) {
+                $token = AgentGate::issue($home);
+                $notice = 'Agent token created. Copy it now. It is not shown again: '.$token;
+            } elseif (isset($_POST['clear_agent'])) {
+                AgentGate::clear($home);
+                $notice = 'Agent access removed. Existing notes stay in the review list.';
+            } elseif (isset($_POST['review_agent'])) {
+                AgentGate::review(AgentGate::open($home), (int) ($_POST['note_id'] ?? 0), (string) ($_POST['decision'] ?? ''));
+                $notice = ($_POST['decision'] ?? '') === 'check' ? 'Note marked checked.' : 'Note discarded.';
             }
         } catch (RuntimeException $error) {
             $problem = $error->getMessage();
@@ -87,6 +96,28 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         echo '<p><button name="save_space" value="1">Save storage</button></p></form>';
         if ($space) {
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button name="clear_space" value="1">Delete storage settings</button></form>';
+        }
+        $agent = AgentGate::configured($home);
+        $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        echo '<h2>Agent access</h2>';
+        echo '<p>An agent sends a POST to <code>loader.php?mcp=1</code> with the header <code>Authorization: Bearer</code> and a JSON-RPC body. It can list missing company-years and insert a note. The server sets the flag to “added by agent”. The note stays here until you check it. It does not change the crawler row.</p>';
+        echo $agent
+            ? '<p><b>A token is saved.</b> It stays in the private directory and is not shown again. Create a new one to replace it.</p>'
+            : '<p>No agent token is configured.</p>';
+        echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="issue_agent" value="1">'.($agent?'Replace agent token':'Create agent token').'</button></form>';
+        if ($agent) {
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="clear_agent" value="1">Remove agent access</button></form>';
+        }
+        $notes = AgentGate::pending(AgentGate::open($home));
+        echo '<h2>Waiting for a person</h2>';
+        if ($notes === []) {
+            echo '<p>No unchecked agent notes.</p>';
+        }
+        foreach ($notes as $note) {
+            echo '<form method="post" action="?host=1"><p><b>'.$h((string)$note['year']).' '.$h((string)$note['symbol']).'</b> · '.$h((string)$note['flag']).'<br>'.$h((string)$note['note']);
+            if (is_string($note['pdf']) && $note['pdf']!=='') echo '<br>'.$h($note['pdf']);
+            echo '</p><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="note_id" value="'.(int)$note['id'].'"><input type="hidden" name="review_agent" value="1">';
+            echo '<button name="decision" value="check">Mark checked</button> <button name="decision" value="discard">Discard</button></form>';
         }
     }
     echo '<p><a href="?host=1&copy=1">Plain text</a></p>';
@@ -195,6 +226,7 @@ function hostReportText(?string $home): string {
     } elseif ($binary === null) {
         $remote = is_string($home) && RemoteRead::configured($home);
         $add('  remote_reader: '.($remote ? 'configured' : 'not configured'));
+        $add('  agent_access: '.(AgentGate::configured($home) ? 'configured' : 'not configured'));
         $warn[] = $remote
             ? 'pdftotext is not installed here. The configured function can read attendance pages from one approved ASX PDF. Names are kept only from those pages.'
             : 'pdftotext is not installed. Reviewed 2024 reports can still be checked by checksum. Names in a new annual report cannot be read.';

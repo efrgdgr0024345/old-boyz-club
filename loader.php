@@ -1382,9 +1382,27 @@ try {
         throw new RuntimeException('Open the installer over HTTPS.');
     }
     $pinMarker = __DIR__ . '/.obc-pin.php';
-    $pinAccess = ObcPin::gate($entry, $pinMarker, $secure);
-    if ($pinAccess === null) {
+    $mcpRequest = ($_GET['mcp'] ?? '') === '1';
+    if ($mcpRequest && !file_exists($location)) {
+        http_response_code(404);
+        header('Content-Type: application/json; charset=utf-8');
+        echo '{"error":"not installed"}';
         return;
+    }
+    if ($mcpRequest && ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+        http_response_code(405);
+        header('Allow: POST');
+        header('Content-Type: application/json; charset=utf-8');
+        echo '{"error":"POST the MCP request"}';
+        return;
+    }
+    if (!$mcpRequest) {
+        $pinAccess = ObcPin::gate($entry, $pinMarker, $secure);
+        if ($pinAccess === null) {
+            return;
+        }
+    } else {
+        $pinAccess = ['csrf' => '', 'identity' => 'mcp', 'directory' => ''];
     }
     $accessMode = 'pin';
     ObcProgress::$stream = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_GET['stream'] ?? '') === '1';
@@ -1455,9 +1473,20 @@ try {
             flock($lock, LOCK_UN);
             fclose($lock);
             define('OBC_DIRECTORY', true);
+            if ($mcpRequest) {
+                define('OBC_MCP', true);
+            }
             $styleNonce = base64_encode(random_bytes(18));
             header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
             require $release . '/public/index.php';
+            return;
+        }
+        if ($mcpRequest) {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+            http_response_code(404);
+            header('Content-Type: application/json; charset=utf-8');
+            echo '{"error":"not installed"}';
             return;
         }
         flock($lock, LOCK_UN);

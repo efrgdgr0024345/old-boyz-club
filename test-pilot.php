@@ -131,6 +131,31 @@ try {
         expectPilot(ReportStore::allow($storeHome));
         for ($i=0;$i<5;$i++) ReportStore::allow($storeHome);
         expectPilot(!ReportStore::allow($storeHome));
+        $agentHome=sys_get_temp_dir().'/agent-'.bin2hex(random_bytes(4));
+        mkdir($agentHome,0700);
+        try {
+            $token=AgentGate::issue($agentHome);
+            expectPilot(AgentGate::configured($agentHome) && !str_contains((string)file_get_contents($agentHome.'/mcp.json'),$token));
+            $agent=new Pilot($agentHome,static function () { throw new RuntimeException('no network'); });
+            $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status) VALUES(2025,1,'CBA','Bank',1,'search','gap')");
+            $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status) VALUES(2025,2,'BHP','Miner',1,'extract','found')");
+            $db=AgentGate::open($agentHome);
+            expectPilot(count(AgentGate::missing($db))===1 && AgentGate::missing($db)[0]['symbol']==='CBA');
+            $id=AgentGate::propose($db,2025,'CBA','A report link to check','https://announcements.asx.com.au/asxpdf/example.pdf');
+            $row=$db->query('SELECT * FROM agent_intake')->fetch();
+            expectPilot((int)$row['id']===$id && $row['flag']==='added by agent' && $row['status']==='unchecked');
+            try { AgentGate::propose($db,2025,'BHP','already found',''); expectPilot(false); }
+            catch (RuntimeException $ex) { expectPilot(str_contains($ex->getMessage(),'not a missing')); }
+            [$code,$payload]=AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'list_missing','arguments'=>(object)[]]]),'Bearer '.$token);
+            expectPilot($code===200 && str_contains($payload['result']['content'][0]['text'],'CBA'));
+            expectPilot(AgentGate::dispatch($agentHome,'{}','Bearer '.str_repeat('ab',32))[0]===401);
+            AgentGate::review($db,$id,'check');
+            expectPilot(AgentGate::pending($db)===[]);
+        } finally {
+            unset($agent);
+            foreach (glob($agentHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);
+            @rmdir($agentHome);
+        }
     } finally {
         unset($pilot3);
         foreach (glob($storeHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);
