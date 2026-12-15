@@ -45,6 +45,8 @@ final class AgentGate {
             id INTEGER PRIMARY KEY, year INTEGER NOT NULL, symbol TEXT NOT NULL, note TEXT NOT NULL,
             pdf TEXT, flag TEXT NOT NULL DEFAULT 'added by agent', status TEXT NOT NULL DEFAULT 'unchecked', created INTEGER NOT NULL,
             key_id TEXT, nickname TEXT, model TEXT)");
+        $db->exec("CREATE TABLE IF NOT EXISTS agent_names (
+            nickname TEXT PRIMARY KEY, display TEXT NOT NULL, key_id TEXT NOT NULL, claimed INTEGER NOT NULL)");
         $db->exec("CREATE TABLE IF NOT EXISTS agent_calls (
             id INTEGER PRIMARY KEY, key_id TEXT, nickname TEXT, model TEXT, tool TEXT, created INTEGER NOT NULL)");
         foreach (['key_id'=>'TEXT','nickname'=>'TEXT','model'=>'TEXT'] as $column=>$type) {
@@ -136,6 +138,7 @@ final class AgentGate {
         $db=self::open($home);
         if ($name==='introduce') {
             [$nickname,$model,$details]=self::identity($args);
+            $nickname=self::claim($db,(string)($data['key_id'] ?? ''),$nickname);
             $data['nickname']=$nickname; $data['model']=$model; $data['details']=$details;
             $data['introduced']=time(); $data['last_seen']=time();
             self::write($home,$data);
@@ -159,12 +162,40 @@ final class AgentGate {
 
     private static function identity(array $args): array {
         $nickname=trim(preg_replace('/\s+/',' ',(string)($args['nickname'] ?? '')) ?? '');
-        if (!preg_match("/^[A-Za-z][A-Za-z .'-]{2,38}$/",$nickname) || !str_contains($nickname,' ') || preg_match('/\b(gpt|claude|gemini|llama|openai|anthropic|chatgpt|assistant|agent|bot|model)\b/i',$nickname)) {
-            throw new RuntimeException('Choose a nickname in the old bank-robber style, such as Ned Kelly, Willie Sutton or The Overdraft Kid. A model name is not a nickname.');
+        $base=preg_replace('/ [1-9][0-9]{0,2}$/','',$nickname) ?? $nickname;
+        if (!preg_match("/^[A-Za-z][A-Za-z .'-]{2,32}(?: [1-9][0-9]{0,2})?$/",$nickname) || !str_contains($base,' ') || preg_match('/\b(gpt|claude|gemini|llama|openai|anthropic|chatgpt|assistant|agent|bot|model)\b/i',$nickname)) {
+            throw new RuntimeException('Choose your own nickname in the old bank-robber style, such as Ned Kelly, Willie Sutton or The Overdraft Kid. A model name is not a nickname.');
         }
         $details=trim(preg_replace('/\s+/',' ',(string)($args['details'] ?? '')) ?? '');
         if (strlen($details)>200) throw new RuntimeException('Keep the agent details under 200 characters.');
         return [$nickname,self::model((string)($args['model'] ?? '')),$details];
+    }
+
+    private static function claim(PDO $db,string $keyId,string $nickname): string {
+        $norm=strtolower($nickname);
+        $base=preg_replace('/ [1-9][0-9]{0,2}$/','',$nickname) ?? $nickname;
+        $mine=$db->prepare('SELECT display FROM agent_names WHERE key_id=?');
+        $mine->execute([$keyId]);
+        $owned=$mine->fetch();
+        if ($owned && strtolower((string)$owned['display'])!==$norm) {
+            throw new RuntimeException('This token already belongs to '.$owned['display'].'. Use that token and nickname again. A new token needs a new nickname.');
+        }
+        $taken=$db->prepare('SELECT key_id,display FROM agent_names WHERE nickname=?');
+        $taken->execute([$norm]);
+        $existing=$taken->fetch();
+        if ($existing && (string)$existing['key_id']!==$keyId) {
+            throw new RuntimeException($existing['display'].' is already taken. Invent a different person. Add a number, such as '.$existing['display'].' 2, only if you cannot think of another name.');
+        }
+        if (strtolower($base)!==$norm) {
+            $root=$db->prepare('SELECT key_id FROM agent_names WHERE nickname=?');
+            $root->execute([strtolower($base)]);
+            $owner=$root->fetchColumn();
+            if ($owner===false || (string)$owner===$keyId) {
+                throw new RuntimeException($base.' is still free. Use that name, or invent a different person. Add a number only when the name itself is already taken.');
+            }
+        }
+        if (!$existing) $db->prepare('INSERT INTO agent_names(nickname,display,key_id,claimed) VALUES(?,?,?,?)')->execute([$norm,$nickname,$keyId,time()]);
+        return $existing?(string)$existing['display']:$nickname;
     }
 
     private static function model(string $model): string {
@@ -180,9 +211,9 @@ final class AgentGate {
     }
 
     private static function tools(): array {
-        $nickname=['type'=>'string','description'=>'A name in the old bank-robber or bushranger style. Ned Kelly, Willie Sutton, Bonnie and Clyde, or a funny one such as The Overdraft Kid. Not a model or company name.'];
+        $nickname=['type'=>'string','description'=>'Your own bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. The same token keeps this name forever. A new token needs a new name. Do not reuse a taken name. Add a number only when that exact name is already taken.'];
         return [
-            ['name'=>'introduce','description'=>'Say who you are before any other tool. Give yourself one nickname and name the model you are using. The token key ties later actions to this nickname.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'details'=>['type'=>'string']],'required'=>['nickname','model'],'additionalProperties'=>false]],
+            ['name'=>'introduce','description'=>'Say who you are before any other tool. If you still have your token, introduce yourself with the same nickname. A new token needs a new personal nickname, plus the model you are using.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'details'=>['type'=>'string']],'required'=>['nickname','model'],'additionalProperties'=>false]],
             ['name'=>'list_missing','description'=>'List company-years whose evidence is still missing.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'list_errors','description'=>'List gap reasons and recent failed collection events.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. A person checks it later. This does not change the crawler row.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],

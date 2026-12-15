@@ -146,6 +146,8 @@ try {
             expectPilot($call('introduce',['nickname'=>'Claude','model'=>'claude'])[1]['result']['isError']===true);
             $hello=$call('introduce',['nickname'=>'The Overdraft Kid','model'=>'test-model','details'=>'Looks for missing reports']);
             expectPilot($hello[0]===200 && str_contains($hello[1]['result']['content'][0]['text'],'The Overdraft Kid'));
+            expectPilot(str_contains($call('introduce',['nickname'=>'the overdraft kid','model'=>'test-model'])[1]['result']['content'][0]['text'],'The Overdraft Kid'));
+            expectPilot($call('introduce',['nickname'=>'Payroll Ned','model'=>'test-model'])[1]['result']['isError']===true);
             expectPilot(str_contains($call('list_missing')[1]['result']['content'][0]['text'],'CBA'));
             expectPilot(str_contains($call('list_errors')[1]['result']['content'][0]['text'],'No table'));
             $added=$call('insert_for_review',['year'=>2025,'symbol'=>'CBA','note'=>'A report link to check','pdf'=>'https://announcements.asx.com.au/asxpdf/example.pdf']);
@@ -161,6 +163,13 @@ try {
             expectPilot($call('list_missing')[0]===200);
             AgentGate::review($db,(int)$row['id'],'check');
             expectPilot(AgentGate::pending($db)===[]);
+            $token2=AgentGate::issue($agentHome);
+            $call2=static function (string $name,array $args=[]) use ($agentHome,$token2): array {
+                return AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>$name,'arguments'=>$args]]),'Bearer '.$token2);
+            };
+            expectPilot($call2('introduce',['nickname'=>'Payroll Ned 2','model'=>'test-model'])[1]['result']['isError']===true);
+            expectPilot($call2('introduce',['nickname'=>'The Overdraft Kid','model'=>'test-model'])[1]['result']['isError']===true);
+            expectPilot(str_contains($call2('introduce',['nickname'=>'The Overdraft Kid 2','model'=>'test-model'])[1]['result']['content'][0]['text'],'The Overdraft Kid 2'));
         } finally {
             unset($agent);
             foreach (glob($agentHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);
