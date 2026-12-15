@@ -106,7 +106,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         echo '<h2>Agent access</h2>';
-        echo '<p>Turn this on to give an agent one token key. If the agent still has that key, it keeps the same nickname. A new key needs a new nickname. A taken name cannot be reused, and a number is not allowed. The agent can add a funny detail that does not insult the person, such as Ned Kelly girlfriend. The agent also names the model it is using. A note is flagged “added by agent” and does not change the crawler row.</p>';
+        echo '<p>Turn this on to give an agent one token key. If the agent still has that key, it keeps the same nickname. A new key needs a new nickname. A taken name cannot be reused, and a number is not allowed. The agent can add a funny detail that does not insult the person, such as Ned Kelly girlfriend. It also names its model and writes a backstory in the style of a CEO LinkedIn page: proud and helpful, with the joke that the money came from ordinary wages and fees. A note is flagged “added by agent” and does not change the crawler row.</p>';
         if ($agent === null) {
             echo '<p>Agent access is off. No token has been created.</p>';
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="issue_agent" value="1">Turn on</button></form>';
@@ -114,6 +114,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '<p><b>'.($agent['enabled']?'On':'Off').'.</b> Key '.$h($agent['key_id'] !== '' ? $agent['key_id'] : 'unlabelled').'. ';
             echo $agent['nickname']!=='' ? 'Nickname '.$h($agent['nickname']).', model '.$h($agent['model']).'.' : 'This key has not introduced itself yet.';
             echo ' The token stays in the private directory and is not shown again.</p>';
+            if ($agent['backstory']!=='') echo '<p>'.$h($agent['backstory']).'</p>';
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'">';
             echo $agent['enabled']
                 ? '<button name="disable_agent" value="1">Turn off</button>'
@@ -251,6 +252,7 @@ function hostReportText(?string $home): string {
     $agentState = is_string($home) && $home !== '' ? AgentGate::status($home) : null;
     $add('  agent_access: '.($agentState===null ? 'not configured' : ($agentState['enabled'] ? 'on' : 'off')));
     if ($agentState!==null && $agentState['nickname']!=='') $add('  agent_nickname: '.$agentState['nickname'].' · '.$agentState['model']);
+    if ($agentState!==null && $agentState['backstory']!=='') $add('  agent_backstory: '.$agentState['backstory']);
 
     $add('');
     $add('writable:');

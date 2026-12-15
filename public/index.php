@@ -309,7 +309,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         echo '<h2>Agent access</h2>';
-        echo '<p>Turn this on to give an agent one token key. If the agent still has that key, it keeps the same nickname. A new key needs a new nickname. A taken name cannot be reused, and a number is not allowed. The agent can add a funny detail that does not insult the person, such as Ned Kelly girlfriend. The agent also names the model it is using. A note is flagged “added by agent” and does not change the crawler row.</p>';
+        echo '<p>Turn this on to give an agent one token key. If the agent still has that key, it keeps the same nickname. A new key needs a new nickname. A taken name cannot be reused, and a number is not allowed. The agent can add a funny detail that does not insult the person, such as Ned Kelly girlfriend. It also names its model and writes a backstory in the style of a CEO LinkedIn page: proud and helpful, with the joke that the money came from ordinary wages and fees. A note is flagged “added by agent” and does not change the crawler row.</p>';
         if ($agent === null) {
             echo '<p>Agent access is off. No token has been created.</p>';
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="issue_agent" value="1">Turn on</button></form>';
@@ -317,6 +317,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '<p><b>'.($agent['enabled']?'On':'Off').'.</b> Key '.$h($agent['key_id'] !== '' ? $agent['key_id'] : 'unlabelled').'. ';
             echo $agent['nickname']!=='' ? 'Nickname '.$h($agent['nickname']).', model '.$h($agent['model']).'.' : 'This key has not introduced itself yet.';
             echo ' The token stays in the private directory and is not shown again.</p>';
+            if ($agent['backstory']!=='') echo '<p>'.$h($agent['backstory']).'</p>';
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'">';
             echo $agent['enabled']
                 ? '<button name="disable_agent" value="1">Turn off</button>'
@@ -454,6 +455,7 @@ function hostReportText(?string $home): string {
     $agentState = is_string($home) && $home !== '' ? AgentGate::status($home) : null;
     $add('  agent_access: '.($agentState===null ? 'not configured' : ($agentState['enabled'] ? 'on' : 'off')));
     if ($agentState!==null && $agentState['nickname']!=='') $add('  agent_nickname: '.$agentState['nickname'].' · '.$agentState['model']);
+    if ($agentState!==null && $agentState['backstory']!=='') $add('  agent_backstory: '.$agentState['backstory']);
 
     $add('');
     $add('writable:');
@@ -1634,7 +1636,7 @@ final class AgentGate {
         return [
             'enabled'=>self::enabled($data),'key_id'=>(string)($data['key_id'] ?? ''),
             'nickname'=>(string)($data['nickname'] ?? ''),'model'=>(string)($data['model'] ?? ''),
-            'details'=>(string)($data['details'] ?? ''),'last_seen'=>(int)($data['last_seen'] ?? 0),
+            'backstory'=>(string)($data['backstory'] ?? ''),'last_seen'=>(int)($data['last_seen'] ?? 0),
         ];
     }
 
@@ -1642,7 +1644,7 @@ final class AgentGate {
         $token=bin2hex(random_bytes(32));
         self::write($home,[
             'hash'=>password_hash($token,PASSWORD_DEFAULT),'enabled'=>true,'key_id'=>bin2hex(random_bytes(4)),
-            'nickname'=>'','model'=>'','details'=>'','introduced'=>0,'last_seen'=>0,
+            'nickname'=>'','model'=>'','backstory'=>'','introduced'=>0,'last_seen'=>0,
         ]);
         return $token;
     }
@@ -1675,6 +1677,8 @@ final class AgentGate {
             $names=array_column($db->query('PRAGMA table_info(agent_intake)')->fetchAll(),'name');
             if (!in_array($column,$names,true)) $db->exec("ALTER TABLE agent_intake ADD COLUMN $column $type");
         }
+        $nameColumns=array_column($db->query('PRAGMA table_info(agent_names)')->fetchAll(),'name');
+        if (!in_array('backstory',$nameColumns,true)) $db->exec('ALTER TABLE agent_names ADD COLUMN backstory TEXT');
         return $db;
     }
 
@@ -1759,15 +1763,15 @@ final class AgentGate {
         $args=is_array($params['arguments'] ?? null)?$params['arguments']:[];
         $db=self::open($home);
         if ($name==='introduce') {
-            [$nickname,$model,$details]=self::identity($args);
-            $nickname=self::claim($db,(string)($data['key_id'] ?? ''),$nickname);
-            $data['nickname']=$nickname; $data['model']=$model; $data['details']=$details;
+            [$nickname,$model,$backstory]=self::identity($args);
+            $nickname=self::claim($db,(string)($data['key_id'] ?? ''),$nickname,$backstory);
+            $data['nickname']=$nickname; $data['model']=$model; $data['backstory']=$backstory;
             $data['introduced']=time(); $data['last_seen']=time();
             self::write($home,$data);
             self::log($db,$data,'introduce');
-            $text=json_encode(['key_id'=>$data['key_id'],'nickname'=>$nickname,'model'=>$model],JSON_THROW_ON_ERROR);
+            $text=json_encode(['key_id'=>$data['key_id'],'nickname'=>$nickname,'model'=>$model,'backstory'=>$backstory],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         } else {
-            if (($data['nickname'] ?? '')==='') throw new RuntimeException('Introduce yourself first. Call introduce with a nickname and the model you are using.');
+            if (($data['nickname'] ?? '')==='') throw new RuntimeException('Introduce yourself first. Call introduce with a nickname, a LinkedIn-style backstory, and the model you are using.');
             $data['last_seen']=time();
             if ($name==='insert_for_review' && is_string($args['model'] ?? null) && trim($args['model'])!=='') $data['model']=self::model($args['model']);
             self::write($home,$data);
@@ -1791,12 +1795,17 @@ final class AgentGate {
         if (!preg_match("/^[A-Za-z][A-Za-z .'-]{2,58}$/",$nickname) || !str_contains($nickname,' ') || preg_match('/\b(gpt|claude|gemini|llama|openai|anthropic|chatgpt|assistant|agent|bot|model)\b/i',$nickname)) {
             throw new RuntimeException('Choose your own nickname in the old bank-robber style, such as Ned Kelly, Willie Sutton or The Overdraft Kid. A model name is not a nickname.');
         }
-        $details=trim(preg_replace('/\s+/',' ',(string)($args['details'] ?? '')) ?? '');
-        if (strlen($details)>200) throw new RuntimeException('Keep the agent details under 200 characters.');
-        return [$nickname,self::model((string)($args['model'] ?? '')),$details];
+        $backstory=trim(preg_replace('/\s+/',' ',(string)($args['backstory'] ?? '')) ?? '');
+        if (strlen($backstory)<120 || strlen($backstory)>600 || !str_contains($backstory,'.')) {
+            throw new RuntimeException('Add a backstory of 120 to 600 characters, written as one proud paragraph with a full stop.');
+        }
+        if (preg_match('/\b(kill|killing|murder|die|death|blood|shoot|stab)\b/i',$backstory)) {
+            throw new RuntimeException('Sound like the LinkedIn page, not a police report. Boast about fees, wages and savings. Do not describe violence.');
+        }
+        return [$nickname,self::model((string)($args['model'] ?? '')),$backstory];
     }
 
-    private static function claim(PDO $db,string $keyId,string $nickname): string {
+    private static function claim(PDO $db,string $keyId,string $nickname,string $backstory): string {
         $norm=strtolower($nickname);
         $mine=$db->prepare('SELECT display FROM agent_names WHERE key_id=?');
         $mine->execute([$keyId]);
@@ -1810,7 +1819,8 @@ final class AgentGate {
         if ($existing && (string)$existing['key_id']!==$keyId) {
             throw new RuntimeException($existing['display'].' is already taken. Invent another person, or add a funny detail that does not insult them, such as '.$existing['display'].' girlfriend. Do not add a number.');
         }
-        if (!$existing) $db->prepare('INSERT INTO agent_names(nickname,display,key_id,claimed) VALUES(?,?,?,?)')->execute([$norm,$nickname,$keyId,time()]);
+        if (!$existing) $db->prepare('INSERT INTO agent_names(nickname,display,key_id,claimed,backstory) VALUES(?,?,?,?,?)')->execute([$norm,$nickname,$keyId,time(),$backstory]);
+        else $db->prepare('UPDATE agent_names SET backstory=? WHERE nickname=?')->execute([$backstory,$norm]);
         return $existing?(string)$existing['display']:$nickname;
     }
 
@@ -1829,7 +1839,7 @@ final class AgentGate {
     private static function tools(): array {
         $nickname=['type'=>'string','description'=>'Your own bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. The same token keeps this name. A new token needs a new name. If a name is taken, add a funny kind detail such as Ned Kelly girlfriend or Ned Kelly wifes password. No numbers and no insults.'];
         return [
-            ['name'=>'introduce','description'=>'Say who you are before any other tool. If you still have your token, introduce yourself with the same nickname. A new token needs a new personal nickname, plus the model you are using.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'details'=>['type'=>'string']],'required'=>['nickname','model'],'additionalProperties'=>false]],
+            ['name'=>'introduce','description'=>'Say who you are before any other tool. If you still have your token, use the same nickname. A new token needs a new personal nickname, the model you are using, and a backstory. Write the backstory like a CEO LinkedIn About section: proud, generous and visionary. The joke is that the fine words are really about fees, wages or savings taken from ordinary working people. Do not describe violence, and do not insult the person in the nickname.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'backstory'=>['type'=>'string','description'=>'One smug paragraph, 120 to 600 characters. Example: I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time.']],'required'=>['nickname','model','backstory'],'additionalProperties'=>false]],
             ['name'=>'list_missing','description'=>'List company-years whose evidence is still missing.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'list_errors','description'=>'List gap reasons and recent failed collection events.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. A person checks it later. This does not change the crawler row.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
