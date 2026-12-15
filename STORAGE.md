@@ -1,5 +1,9 @@
 # Document storage
 
+## Research directory
+
+See [the live research catalogue](RESEARCH.md) for the SQLite schema implementation in `src/store.php`, private backups, ingestion, and performance tests. This database holds imported data and reviews in addition to derived indexes. The proposed document-fetch schema below has a different purpose.
+
 ## Crawler
 
 The signed-in Crawler tab creates `coverage.sqlite` under the installation’s private home, outside the release directory. Keep this file in private backups. The CLI and web worker share one file lock and one queue. The run table holds the state and earliest permitted restart. Jobs with place zero represent annual holdings. The other jobs are keyed by year and rank, unique by ticker in that year. An unavailable holdings file leaves ten unknown slots. A dash in a verified year means outside the selected holdings.

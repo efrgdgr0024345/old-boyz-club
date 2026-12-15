@@ -629,7 +629,8 @@ final class Pilot {
                 throw new RuntimeException('PDF already retrieved for another company or year. Check the source.');
             }
             $reader=$this->remoteCaller();
-            if ($stage==='extract' && !pdfReader()) {
+            // An explicitly injected reader takes precedence, including on development hosts with Poppler.
+            if ($stage==='extract' && ($this->remote!==null || !pdfReader())) {
                 if (!$reader) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
                 $pending=is_string($job['remote'] ?? null) && preg_match('/^[0-9a-f]{32}$/D',$job['remote']) ? $job['remote'] : null;
                 $answer=$reader($pending,$url);

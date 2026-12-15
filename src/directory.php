@@ -183,7 +183,7 @@ function e(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUB
 $snapshot = json_decode(file_get_contents(__DIR__.'/../snapshot.json'), true, 512, JSON_THROW_ON_ERROR);
 $boards = [];
 foreach ($snapshot as $item) {
-    if (isset($item['ticker'])) $boards[$item['ticker']] = $item['board'];
+    if (isset($item['ticker'],$item['board'])) $boards[$item['ticker']] = $item['board']+['source'=>$item['source']??''];
 }
 $hosted = defined('OBC_DIRECTORY');
 if (defined('OBC_MCP')) {
@@ -200,7 +200,7 @@ if (isset($_GET['agents']) && PHP_SAPI !== 'cli') {
     $entryHost = $_SERVER['HTTP_HOST'] ?? '';
     $entryScript = $_SERVER['SCRIPT_NAME'] ?? '';
     $entry = preg_match('/^[A-Za-z0-9.-]+(?::\d+)?$/', $entryHost) && preg_match('~^/[A-Za-z0-9_./-]+\.php$~D', $entryScript) ? 'https://'.$entryHost.$entryScript : '';
-    echo '<main>'.(is_string($home) && $home !== '' && is_dir($home) ? AgentGate::briefing($home, $entry) : '<h1>Agents</h1><p>This workspace is not installed.</p>').'</main>';
+    echo '<main>'.(is_string($home ?? null) && $home !== '' && is_dir($home) ? AgentGate::briefing($home, $entry) : '<h1>Agents</h1><p>This workspace is not installed.</p>').'</main>';
     pageEnd();
     return;
 }
@@ -225,7 +225,7 @@ if ($hosted) {
     $last = is_file($history) ? ObcInstaller::readJson($history) : [];
     $steps = $last['steps'] ?? [];
     $notice = $last['notice'] ?? '';
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['appointment'])) {
+    if (PHP_SAPI!=='cli' && $_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['appointment'])) {
         if (!is_string($_POST['refresh'] ?? null) || !hash_equals($pinAccess['csrf'], $_POST['refresh'])) {
             http_response_code(403);
             exit('Please reload the directory.');
@@ -356,7 +356,7 @@ function boardGraph(array $snapshot, array $boards): array {
         $rosters[$code][$roster][$id] = $members[$code][$id] = true;
     };
     foreach ($snapshot as $row) {
-        if (!isset($row['ticker']) && preg_match('~director|chair~i', $row['role'])) {
+        if (!isset($row['board']) && preg_match('~director|chair~i', $row['role'])) {
             $seat($row['company_id'], $row['company'], $row['roster_label'] ?? $row['year'].' annual report', $row['person_id'],
                 $row['name'], $row['role'], $row['appointed'], $row['source'], $row['detail'], $row['ceo_appointed'] ?? '');
             foreach ($row['age_observations'] ?? [] as $observation) {
@@ -378,9 +378,9 @@ function boardGraph(array $snapshot, array $boards): array {
     }
     foreach ($boards as $ticker => $board) {
         foreach ($board['directors'] as $name => $role) {
-            $seat($ticker, $ticker === 'BSL' ? 'BlueScope Steel' : 'Computershare',
+            $seat($ticker, ['BSL'=>'BlueScope Steel','CPU'=>'Computershare'][$ticker]??$board['company'],
                 substr($board['checked'],0,10), hash('sha256', $ticker."\0".$name),
-                $name, $role, '', BOARDS[$ticker]);
+                $name, $role, '', BOARDS[$ticker]??$board['source']);
         }
     }
     // Co-service requires the same roster. Preserve the company IDs behind each tie.
@@ -406,6 +406,7 @@ function boardWeights(array $input, array $companies): array {
         'ceo' => $read($input['ceo'] ?? null, 50, 0, 200),
         'repeat' => $read($input['repeat'] ?? null, 100, 0, 300),
     ];
+    $weights['w']=[];
     foreach ($companies as $code => $_) {
         $weights['w'][$code] = $read($input['w'][$code] ?? null, 1, 0.25, 5);
     }
@@ -518,10 +519,21 @@ function appointmentCounts(array $rows, string $group): array {
     return $counts;
 }
 
-$reviews = [];
+if (PHP_SAPI==='cli' && defined('OBC_NETWORK_TEST')) return;
+$researchHome=$hosted?$home:dirname(__DIR__).'/data';
+$research=new ResearchStore($researchHome,$snapshot,$boards);
+if (PHP_SAPI==='cli' && ($argv[1]??'')==='--import-research') {
+    try {
+        $added=$research->ingest(STDIN);
+        echo "Imported $added new records.\n";
+    } catch (Throwable $error) {
+        fwrite(STDERR,'Import rolled back. '.$error->getMessage()."\n");
+        exit(1);
+    }
+    return;
+}
 if ($hosted && (isset($_GET['network']) || isset($_GET['stats']))) {
     $reviewFile = $home.'/appointment-reviews.json';
-    $readReviews = static fn()=>is_file($reviewFile) ? ObcInstaller::readJson($reviewFile) : [];
     if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['appointment'])) {
         if (!is_string($_POST['csrf'] ?? null) || !hash_equals($pinAccess['csrf'],$_POST['csrf'])) {
             http_response_code(403);
@@ -530,35 +542,49 @@ if ($hosted && (isset($_GET['network']) || isset($_GET['stats']))) {
         $key = $_POST['appointment'];
         $gender = $_POST['gender'] ?? '';
         $source = is_string($_POST['source'] ?? null) ? trim($_POST['source']) : '';
-        $row = is_string($key) ? (appointmentRows(boardGraph($snapshot,$boards),[])[$key] ?? null) : null;
+        $row = is_string($key) ? $research->row('SELECT person id FROM seat WHERE appointment=? LIMIT 1',[$key]) : null;
         if (!$row || !is_string($gender) || !isset(GENDER_LABELS[$gender]) ||
             ($gender!=='unknown' && (strlen($source)>1500 || !filter_var($source,FILTER_VALIDATE_URL)
                 || parse_url($source,PHP_URL_SCHEME)!=='https' || parse_url($source,PHP_URL_USER)!==null))) {
             http_response_code(422);
             exit('Select a valid appointment and supply a public HTTPS source or choose Unreported. Go back to correct the entry.');
         }
-        $guard = fopen($home.'/appointment-reviews.lock','c');
-        if (!$guard || !flock($guard,LOCK_EX)) throw new RuntimeException('Review storage unavailable');
-        try {
-            $reviews = $readReviews();
-            if ($gender==='unknown') unset($reviews[$key]);
-            else $reviews[$key] = compact('gender','source') + ['recorded'=>time(),'person_id'=>$row['id'],
-                'company_id'=>$row['code'],'appointed'=>$row['date']];
-            ObcInstaller::jsonFile($reviewFile,$reviews);
-        } finally { fclose($guard); }
+        if ($gender==='unknown') $research->run('DELETE FROM review WHERE appointment=?',[$key]);
+        else $research->run('INSERT OR REPLACE INTO review VALUES(?,?,?,?)',[$key,$gender,$source,time()]);
         header('Location: ?'.http_build_query(['network'=>1,'person'=>$row['id'],'saved'=>1]+array_intersect_key($_GET,
             array_flip(['company','w','flow','tenure','ceo','repeat']))).'#appointments',true,303);
         return;
     }
-    $reviews = $readReviews();
 }
-
-if (PHP_SAPI === 'cli' && defined('OBC_NETWORK_TEST')) return;
+// Give all panels on one request the same committed revision.
+$research->exec('BEGIN');
+if (isset($_GET['suggest'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: private, no-store');
+    echo json_encode(suggestions($research,paramText('q'),paramText('kind')),JSON_THROW_ON_ERROR);
+    return;
+}
+$destination=array_key_first(array_intersect_key(array_flip(['companies','people','evidence','review','search']),$_GET));
+if (!$destination && isset($_GET['q']) && !isset($_GET['archive'])) $destination='search';
+if (!$destination && !array_intersect_key($_GET,array_flip(['cards','network','stats','method','documents','archive']))) $destination='home';
+if ($destination) {
+    researchPage($research,$destination,$styleNonce);
+    if ($destination==='home' && $hosted) {
+        echo '<details class="sheet"><summary>Issuer snapshot details</summary>';
+        foreach ($boards as $ticker=>$board) {
+            echo '<p>'.e($ticker).' · Retrieved '.e($board['checked']).' · SHA-256 <code>'.e($board['sha256']).'</code></p>';
+        }
+        echo '<a href="?cards=1">View issuer board cards →</a></details>';
+        refreshButton($pinAccess['csrf'],'Refresh boards');
+        activityPanel($styleNonce,$notice,$steps);
+    }
+    pageEnd();
+    return;
+}
 if (isset($_GET['stats'])) {
-    $graph = boardGraph($snapshot,$boards);
     $reports = [];
     foreach ($snapshot as $row) {
-        if (isset($row['ticker'])) continue;
+        if (isset($row['board'])) continue;
         $url = explode('#',$row['source'])[0];
         $reports[$url]['issuers'][$row['company_id']] = $row['company'];
         $reports[$url]['pages'][$row['page']] = true;
@@ -574,7 +600,15 @@ if (isset($_GET['stats'])) {
         }
     }
     $m = $last['metrics'] ?? null;
-    $pairs = intdiv(array_sum(array_map('count',$graph['edges'])),2);
+    $pairs=ResearchRank::pairs($research);
+    $storeBytes=filesize($researchHome.'/research.sqlite');
+    $metrics=[
+        'Companies'=>$research->value("SELECT count(*) FROM entity WHERE kind='company'"),
+        'People'=>$research->value("SELECT count(*) FROM entity WHERE kind='person'"),
+        'Board observations'=>$research->value('SELECT count(*) FROM seat'),
+        'Colleague pairs'=>$pairs,
+        'Other relationships'=>$research->value('SELECT count(*) FROM relation'),
+    ];
     pageStart('Stats & sources',$styleNonce);
 ?>
 
@@ -599,15 +633,15 @@ th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider
 <div class="subnav"><a href="#appointments">Appointments ↓</a><a href="#documents">Source documents ↓</a><a href="#limits">API limits ↓</a></div>
 
 <div class="metrics">
-<?php foreach (['Companies'=>count($graph['companies']),'Director profiles'=>count($graph['people']),'Colleague pairs'=>$pairs,'Board sources'=>count($reports)+count($boards)] as $label=>$value): ?>
+<?php foreach ($metrics as $label=>$value): ?>
 <div><strong><?=number_format($value)?></strong><?=$label?></div>
 <?php endforeach ?>
 </div>
 <p>Each pair counts once across all shared rosters. Live profiles stay separate by issuer until identities are reviewed. Historical coverage is partial.</p>
 <div class="split">
 <section><h2>Data storage</h2>
-<b><?=$bytes($snapshotBytes+$cacheBytes)?> · active board data</b>
-<p><?=$bytes($snapshotBytes)?> release snapshot<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache, extracts, reviews and refresh log<?php endif ?>.</p>
+<b><?=$bytes($snapshotBytes+$cacheBytes+$storeBytes)?> · active board data</b>
+<p><?=$bytes($snapshotBytes)?> release snapshot + <?=$bytes($storeBytes)?> research database<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache, extracts, reviews and refresh log<?php endif ?>.</p>
 <?php if ($hosted && is_file($home.'/coverage.sqlite')): ?>
 <p><a href="?crawler=1">Historical crawler</a> · <?=$bytes(filesize($home.'/coverage.sqlite'))?> private SQLite database, counted separately. Provisional names are excluded from the totals above.</p>
 <?php endif ?>
@@ -631,32 +665,37 @@ th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider
 <section id="appointments">
 <h2>Board appointments by gender</h2>
 <?php
-$rows = appointmentRows($graph,$reviews);
-$dated = array_filter($rows,static fn($r)=>$r['year']!==null);
-$totals = array_count_values(array_column($dated,'gender'));
+$totals=$research->run('SELECT gender,count(*) FROM appointments WHERE year IS NOT NULL GROUP BY gender')->fetchAll(PDO::FETCH_KEY_PAIR);
+$undated=$research->value('SELECT count(*) FROM appointments WHERE year IS NULL');
 ?>
-<p><b><?=count($dated)?> dated appointments</b> · <?=count($rows)-count($dated)?> undated seats excluded</p>
+<p><b><?=array_sum($totals)?> dated appointments</b> · <?=$undated?> undated seats excluded</p>
 <div class="metrics"><?php foreach (GENDER_LABELS as $value=>$label): ?>
 <div><strong><?=$totals[$value] ?? 0?></strong><?=$label?></div>
 <?php endforeach ?></div>
 <p>A director joining two boards counts twice. Repeated reports of the same start count once. Only appointments visible in the sampled rosters are included.</p>
 <small>Unreported means no individual source is recorded. A zero can reflect missing evidence. Open a <a href="?network=1&amp;review=1#appointments">director profile</a> to review a source. Gender does not affect ranking.</small>
 <?php foreach (['year'=>'Year','code'=>'Company'] as $group=>$heading): ?>
-<details class="breakdown"><summary>By <?=strtolower($heading)?></summary>
+<?php
+    $pageKey='group_'.$group;
+    [$groups,$more]=windowRows($research,"SELECT $group name,sum(gender='female') female,sum(gender='male') male,
+        sum(gender='other') other,sum(gender='unknown') unknown FROM appointments WHERE year IS NOT NULL GROUP BY $group ORDER BY $group",[],$pageKey);
+?>
+<details class="breakdown" id="<?=$pageKey?>" <?=isset($_GET[$pageKey])?'open':''?>><summary>By <?=strtolower($heading)?></summary>
 <table><thead><tr><th><?=$heading?></th><?php foreach (GENDER_LABELS as $label): ?><th><?=$label?></th><?php endforeach ?><th>Total</th></tr></thead>
-<tbody><?php foreach (appointmentCounts($dated,$group) as $name=>$counts): ?>
+<tbody><?php foreach ($groups as $counts): $name=$counts["name"]; unset($counts["name"]); ?>
 <tr><th scope="row"><?=e((string)$name)?></th>
 <?php foreach ($counts as $category=>$count): ?><td data-label="<?=GENDER_LABELS[$category]?>"><?=$count?></td><?php endforeach ?>
 <td data-label="Total"><?=array_sum($counts)?></td></tr>
-<?php endforeach ?></tbody></table></details>
+<?php endforeach ?></tbody></table><?php pager($pageKey,$more,$pageKey); ?></details>
 <?php endforeach ?>
-<details class="breakdown"><summary>Review individual appointments</summary>
+<details class="breakdown" id="reviewList" <?=isset($_GET['reviewPage'])?'open':''?>><summary>Review individual appointments</summary>
 <?php
-uasort($rows,static fn($a,$b)=>($b['year']<=>$a['year']) ?: strcmp($a['code'],$b['code']));
+[$rows,$more]=windowRows($research,"SELECT a.*,p.name FROM appointments a JOIN entity p ON p.kind='person' AND p.id=a.id
+    ORDER BY a.year DESC,a.code,a.appointment",[],'reviewPage');
 foreach ($rows as $row): ?>
-<div class="row"><a href="?network=1&amp;review=1&amp;person=<?=rawurlencode($row['id'])?>#appointments"><?=e($graph['people'][$row['id']]['name'])?></a>
+<div class="row"><a href="?network=1&amp;review=1&amp;person=<?=rawurlencode($row['id'])?>#appointments"><?=e($row['name'])?></a>
 <span><?=e($row['code'])?> · <?=e($row['date'] ?: 'Undated')?> · <?=GENDER_LABELS[$row['gender']]?></span></div>
-<?php endforeach ?>
+<?php endforeach; pager('reviewPage',$more,'reviewList'); ?>
 </details>
 <details class="breakdown" open><summary>Reported board composition</summary>
 <p>These company figures cover sitting directors. They cannot establish the gender of new appointees. Each link opens the cited PDF page.</p>
@@ -677,7 +716,7 @@ foreach ([
 <?php endforeach ?>
 </details>
 </section>
-<section id="documents"><h2>Source documents</h2>
+<section id="documents"><h2>Bundled source documents</h2><p>Additional evidence is linked on each <a href="?companies=1">company</a> and <a href="?people=1">person</a> profile.</p>
 <p><?=count($boards)?> company pages and <?=count($reports)?> distinct annual reports. A report cited by several companies appears once. The PDF links point to third-party copies that have not been authenticated against issuer originals.</p>
 <?php foreach ($boards as $symbol=>$board): ?>
 <div class="row"><div><b><?=e($board['company'])?></b>
@@ -700,7 +739,7 @@ foreach ([
 <tr><th>Issuer websites</th><td>No confirmed public quota.</td><td>One HTML page per company, cached for 1 hour. Conditional requests when supported.</td></tr>
 <tr><th>PDF mirror</th><td>No confirmed raw file quota.</td><td>Three pinned reports, one PDF job at a time, 80 MB per download, 1 second before each transfer.</td></tr>
 <tr><th><a href="https://www.sec.gov/about/developer-resources" rel="noreferrer">SEC EDGAR ↗</a></th><td>10 requests per second per user across machines.</td><td>Optional offline import. One submissions lookup and up to three BHP filings. Wait 1 second before each transfer.</td></tr>
-<tr><th><a href="?crawler=1">IOZ / ASX crawler</a></th><td>No confirmed public quota. Check provider terms before running.</td><td>30 company-years · one transfer per step · 1 s delay · 80 MB per PDF · 450 pages. HTTP 401, 403 or 429 pauses collection for at least 15 minutes.</td></tr>
+<tr><th><a href="?crawler=1">IOZ / ASX crawler</a></th><td>No confirmed public quota. Check provider terms before running.</td><td><?=10*count(PilotSource::DATES)?> company-years · one transfer per step · 1 s delay · 80 MB per PDF · 450 pages. HTTP 401, 403 or 429 pauses collection for at least 15 minutes.</td></tr>
 <tr><th><a href="https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api" rel="noreferrer">GitHub REST ↗</a></th><td>Typically 60 requests per hour per IP without authentication or 5,000 per hour per authenticated user. Secondary limits apply.</td><td>Installer only. Three calls per release check and usually two more to install. 10 MiB per response.</td></tr>
 </tbody></table>
 <p><b>Shared web refresh limits</b></p>
@@ -712,31 +751,60 @@ foreach ([
     return;
 }
 if (isset($_GET['network']) || isset($_GET['method'])) {
-    $graph = boardGraph($snapshot, $boards);
-    $companies = $graph['companies'];
-    $people = $graph['people'];
-    $weights = boardWeights($_GET, $companies);
-    $scores = rankBoards($graph, $weights);
-    $defaults = boardWeights([], $companies);
-    $baseline = $weights == $defaults ? $scores : rankBoards($graph, $defaults);
-    uasort($people, static fn($a,$b) => strcasecmp($a['name'],$b['name']));
-    $choice = is_string($_GET['company'] ?? null) && isset($graph['members'][$_GET['company']]) ? $_GET['company'] : '';
-    $list = $choice ? array_intersect_key($people, $graph['members'][$choice]) : $people;
-    // Sort by global rank, retaining alphabetical order for ties.
-    $ids = array_keys($list);
-    usort($ids, static fn($a,$b) => $scores[$a]['place'] <=> $scores[$b]['place']);
-    $id = is_string($_GET['person'] ?? null) && isset($list[$_GET['person']]) ? $_GET['person'] : $ids[0];
-    $person = $list[$id];
-    $incoming = $scores[$id]['incoming'] ?? [];
-    arsort($incoming);
-    $boardCount = count(array_unique(array_column($person['seats'],'code')));
-    $score = $scores[$id];
+    $db=$research;
+    $weights=scenarioWeights($db,$_GET);
+    $scenario=($weights==boardWeights([],[]))?[]:$weights;
+    ResearchRank::select($db,$weights,(bool)$scenario);
+    $peopleCount=$db->value('SELECT count(*) FROM scores');
+    $companyCount=$db->value('SELECT count(DISTINCT company) FROM seat');
+    if (!$peopleCount) {
+        pageStart('Network',$styleNonce);
+        pageNav('network');
+        echo '<h1>Network</h1><p>No board memberships have been recorded.</p>';
+        pageEnd();
+        return;
+    }
+    $choice=(string)$db->value('SELECT company FROM seat WHERE company=? LIMIT 1',[paramText('company')]);
+    $population=" FROM scores s JOIN entity p ON p.kind='person' AND p.id=s.person";
+    $where=$choice!==''?' WHERE s.person IN (SELECT person FROM seat WHERE company=?)':'';
+    $args=$choice!==''?[$choice]:[];
+    $order=' ORDER BY s.place,p.name COLLATE NOCASE,p.id';
+    [$ranked,$moreRanked]=windowRows($db,'SELECT s.person,p.name,s.score'.$population.$where.$order,$args,'ranks');
+    $requested=paramText('person');
+    if (!isset($_GET['person']) && $choice==='' && !isset($_GET['method'])) {
+        // A multi-board example is a more useful starting point than an isolated node.
+        $requested=(string)$db->value('SELECT person FROM term GROUP BY person ORDER BY count(DISTINCT company) DESC,person LIMIT 1');
+    }
+    $score=$db->row('SELECT s.*,p.name'.$population.$where.($where?' AND':' WHERE').' s.person=?',[...$args,$requested]);
+    if (($score===null && $requested!=='') || (paramText('company')!=='' && $choice==='')) {
+        pageStart('Board membership unavailable',$styleNonce);
+        pageNav('network');
+        echo '<h1>Board membership unavailable</h1><p>No board record matches this selection. Search for a name or check the selected ID.</p>';
+        echo '<a href="?people=1">Browse people</a> · <a href="?companies=1">Browse companies</a>';
+        pageEnd();
+        return;
+    }
+    $score??=$db->row('SELECT s.*,p.name'.$population.$where.$order.' LIMIT 1',$args);
+    $id=$score['person'];
+    $baseline=$db->row('SELECT place,score FROM baseline WHERE person=?',[$id]);
+    [$companies,$moreCompanies]=windowRows($db,"SELECT e.id,e.name,(SELECT count(DISTINCT person) FROM seat WHERE company=e.id) seats
+        FROM entity e WHERE kind='company' AND EXISTS(SELECT 1 FROM seat WHERE company=e.id)
+        ORDER BY name COLLATE NOCASE,e.id",[],'issuers');
+    $firstSeat=$db->row(SEAT_QUERY.' WHERE s.person=? ORDER BY s.first,s.sid LIMIT 1',[$id]);
+    $person=['name'=>$score['name'],'seats'=>[$firstSeat]];
+    $ages=$db->run(SEAT_QUERY." WHERE s.person=? AND s.ages<>'[]' ORDER BY s.sid",[$id]);
+    foreach ($ages as $s) foreach (json_decode($s['ages'],true,32,JSON_THROW_ON_ERROR) as $age) {
+        $year=$age['year']??null;
+        $person['ages'][]=$age+['year'=>$year,'company'=>$s['company'],'source'=>$s['source'],
+            'birth_min'=>$year===null?null:$year-$age['age']-1,'birth_max'=>$year===null?null:$year-$age['age']];
+    }
+    $facts=$db->row('SELECT count(DISTINCT company) boards,sum(years) years FROM term WHERE person=?',[$id]);
+    $calendar=$db->value('WITH RECURSIVE years(yr,finish) AS (SELECT start,finish FROM term WHERE person=?
+        UNION SELECT yr+1,finish FROM years WHERE yr<finish) SELECT count(DISTINCT yr) FROM years',[$id]);
+    $peerStats=$db->row('SELECT coalesce(sum(c.size-(t.a=t.b)),0) peers,coalesce(sum((t.shared>1)*(c.size-(t.a=t.b))),0) repeated
+        FROM tie t JOIN cohort c ON c.id=t.b WHERE t.a=?',[$score['cohort']]);
+    [$incoming,$moreIncoming]=contributionRows($db,$id,$weights,isset($_GET['method']));
     $classic = ['network'=>1,'company'=>$choice,'person'=>$id,'flow'=>85] + $weights;
-    ksort($person['years']);
-    usort($person['seats'], static fn($a,$b) => $a['first'] <=> $b['first']);
-    $peers = $graph['edges'][$id] ?? [];
-    $repeated = array_filter($peers, static fn($shared) => count($shared)>1);
-    $scenario = $weights == $defaults ? [] : $weights;
     $link = static fn($code='', $who='', $reset=false) => '?'.e(http_build_query(
         ['network'=>1,'company'=>$code,'person'=>$who] + ($reset ? [] : $scenario)));
     if (isset($_GET['method'])) {
@@ -752,19 +820,13 @@ if (isset($_GET['network']) || isset($_GET['method'])) {
         $paper = ($_GET['paper'] ?? '') === 'anatomy' ? 'anatomy' : 'rank';
         [$title,$authors,$publication,$pdf] = $papers[$paper];
         // Keep the application locked down. Only this route can embed the chosen PDF.
-        header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; img-src data:; frame-src $pdf; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+        header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; script-src 'nonce-$styleNonce'; connect-src 'self'; img-src data:; frame-src $pdf; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
         header('Referrer-Policy: no-referrer');
         $method = static fn($who,$paper) => '?'.e(http_build_query(
             ['method'=>1,'person'=>$who,'company'=>$who===$id ? $choice : '','paper'=>$paper]+$scenario));
-        $nodes = [$id];
-        if ($incoming) {
-            $first = array_key_first($incoming);
-            $nodes[] = $first;
-            $others = array_slice($incoming, 1, null, true);
-            $mutual = array_intersect_key($others, $graph['edges'][$first] ?? []);
-            if ($others) $nodes[] = array_key_first($mutual ?: $others);
-        }
-        $priorSum = array_sum(array_column($scores,'points'));
+        $nodes=methodNodes($db,$score,$weights,$incoming);
+        $priorSum=$db->value('SELECT sum(points) FROM scores');
+        $scale=100/$db->value('SELECT max(mass) FROM scores');
         $d = $weights['flow']/100;
         pageStart('How PageRank works',$styleNonce);
 ?>
@@ -805,11 +867,15 @@ dd{margin:2px 0 0;font-size:14px;color:#455e62}
 
 <main>
 <section>
-<h1>How PageRank works</h1><a href="#paper">Read the paper ↓</a>
+<h1>How PageRank works</h1>
+<details class="method-note"><summary>From a source record to a score</summary>
+<p><a href="<?=e(profileUrl('person',$id))?>"><?=e($person['name'])?></a> appears at <?=e($person['seats'][0]['company'])?> · <?=e(observation($person['seats'][0]))?>. People on the same roster are linked. Each link carries part of the model score in the calculation below.</p>
+<p>Cross-company matches require identity review. A common name alone is insufficient. Companies in the same group count separately, and missing observations do not establish a departure. The model estimates calendar years from the reported start, counting only the observation year for an unknown start.</p>
+<a href="?evidence=1">Check coverage and limitations →</a></details><a href="#paper">Read the paper ↓</a>
 <p class="lead">Board service gives each person a starting share. Directors pass part of that share to the people they served with. Each round includes what their colleagues received in the previous round.</p>
 <div class="fig">
 <div class="map">
-<div><small>Selected director · Rank <?=$score['place']?> of <?=count($people)?></small><h2><?=e($person['name'])?></h2></div>
+<div><small>Selected director · Rank <?=$score['place']?> of <?=$peopleCount?></small><h2><?=e($person['name'])?></h2></div>
 <div class="mesh">
 <svg viewBox="0 0 500 410" aria-label="Points passed in each direction during the final PageRank round" role="img">
 <defs>
@@ -824,16 +890,18 @@ foreach ([
     [2,0, [[438,301,322,103],[263,103,375,301]]],
     [1,2, [[179,331,321,331],[321,383,179,383]]],
 ] as [$a,$b,$lanes]):
-    if (!isset($nodes[$b],$nodes[$a],$graph['edges'][$nodes[$a]][$nodes[$b]])) continue;
+    if (!isset($nodes[$b],$nodes[$a])) continue;
+    $shared=$db->value('SELECT shared FROM tie WHERE a=? AND b=?',[$nodes[$a]['cohort'],$nodes[$b]['cohort']]);
+    if (!$shared) continue;
     foreach ($lanes as $dir=>[$x1,$y1,$x2,$y2]):
         $from = $nodes[$dir ? $b : $a];
         $to = $nodes[$dir ? $a : $b];
-        $value = number_format($scores[$to]['incoming'][$from],2);
+        $value = number_format($scale*$d*$from['previous']*(1+($shared-1)*$weights['repeat']/100)/$from['degree'],2);
         $colour = $dir ? '#ffcf95' : '#c7f1ae';
         $x = ($x1+$x2)/2; $y = ($y1+$y2)/2;
 ?>
 <g class="lane">
-<title><?=e($people[$from]['name'])?> to <?=e($people[$to]['name'])?> · <?=$value?> points</title>
+<title><?=e($from['name'])?> to <?=e($to['name'])?> · <?=$value?> points</title>
 <line x1="<?=$x1?>" y1="<?=$y1?>" x2="<?=$x2?>" y2="<?=$y2?>" stroke="<?=$colour?>" stroke-width="3" marker-end="url(#tip<?=$dir?>)"/>
 <rect x="<?=$x-32?>" y="<?=$y-16?>" width="64" height="32" rx="10" fill="#113c40" stroke="<?=$colour?>"/>
 <text x="<?=$x?>" y="<?=$y+7?>" fill="<?=$colour?>" font-size="19" font-weight="600" text-anchor="middle"><?=$value?></text>
@@ -841,11 +909,11 @@ foreach ([
 <?php endforeach; endforeach ?>
 </svg>
 <?php foreach ($nodes as $n=>$node): ?>
-<a class="node n<?=$n?>" href="<?=$method($node,$paper)?>"><?=e($people[$node]['name'])?><b><?=number_format($scores[$node]['score'],1)?></b></a>
+<a class="node n<?=$n?>" href="<?=$method($node['person'],$paper)?>"><?=e($node['name'])?><b><?=number_format($node['score'],1)?></b></a>
 <?php endforeach ?>
 </div>
 <div><small>Service <?=number_format($score['service'],1)?> · Network <?=number_format($score['network'],1)?></small>
-<p>Each arrow shows points sent to the person it points to. The boxes show overall scores. Select a colleague to explore their links. This sample shows <?=count($nodes)-1?> of <?=count($incoming)?> colleagues, with shared ties where available.</p></div>
+<p>Each arrow shows points sent to the person it points to. The boxes show overall scores. Select a colleague to explore their links. This sample shows <?=count($nodes)-1?> of <?=$peerStats['peers']?> colleagues, with shared ties where available.</p></div>
 </div>
 <div class="inputs"><small>Applied weights</small>
 <dl><dt>Network share <b>d = <?=$weights['flow']?>%</b></dt><dd>How much of each round comes from colleagues. The remaining <?=round(100-$weights['flow'],2)?>% comes from service.</dd>
@@ -853,7 +921,7 @@ foreach ([
 <dt>CEO transition <b>c = <?=$weights['ceo']?>%</b></dt><dd>Recognises a documented change from director to CEO once, in the year of the move.</dd>
 <dt>Repeat ties <b>r = <?=$weights['repeat']?>%</b></dt><dd>Each additional shared company strengthens the link between two people.</dd>
 <dt>Company weight <b>w<sub>b</sub></b></dt><dd>Scales service at company b. These multipliers reflect your assumptions about company importance.</dd></dl>
-<div class="key"><?php foreach ($companies as $code=>$company): ?><span title="<?=e($company)?>"><?=e($code)?> <?=$weights['w'][$code]?>×</span><?php endforeach ?></div>
+<div class="key"><?php foreach ($weights['w'] as $code=>$weight): ?><span><?=e((string)$code)?> <?=$weight?>×</span><?php endforeach ?><span>Other companies 1×</span></div>
 <p class="help"><a href="<?=$link($choice,$id)?>#weights">Adjust weights in the network ↗</a></p></div>
 </div>
 </section>
@@ -951,10 +1019,12 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 @media(max-width:640px){.multipliers-grid{grid-template-columns:1fr}.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}.controls label{min-width:0}.controls a{padding:0}.controls button{padding:11px 6px}.intro{margin:12px 0}aside{padding:12px}.score strong{font-size:32px}}
 <?php pageNav('network',['company'=>$choice,'person'=>$id]+$scenario); ?>
 
-<div class="intro"><div><h1>Board network</h1>
-<p><?=count($companies)?> companies · <?=count($people)?> people · 2024 reports and dated snapshots · Partial coverage</p></div>
+<div class="intro"><div><h1>Follow the connections.</h1>
+<p><?=$companyCount?> companies · <?=$peopleCount?> people · Board observations · Partial coverage</p></div>
 <span class="adjust">Highest score = 100 · Scores rescale on each run</span></div>
-<aside id="weights">
+<?php networkMap($db,$id,$scenario,$choice); ?>
+<details id="weights" <?=$scenario || isset($_GET['issuers'])?'open':''?>><summary>Scoring settings · <?=$weights['flow']?>% network share · <?=$weights['tenure']?>% tenure bonus</summary>
+<p>Company filters preserve global ranking. Scores are relative to the highest score in this partial dataset.</p>
 <form method="get">
 <input type="hidden" name="network" value="1"><input type="hidden" name="company" value="<?=e($choice)?>"><input type="hidden" name="person" value="<?=e($id)?>">
 <div class="controls">
@@ -962,15 +1032,17 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <label>Tenure bonus (%)<input name="tenure" type="number" required step="any" min="0" max="50" value="<?=$weights['tenure']?>"></label>
 <label>CEO transition (%)<input name="ceo" type="number" required step="any" min="0" max="200" value="<?=$weights['ceo']?>"></label>
 <label>Repeat ties (%)<input name="repeat" type="number" required step="any" min="0" max="300" value="<?=$weights['repeat']?>"></label>
-<button>Recalculate</button><a href="<?=$link($choice,$id,true)?>">Reset</a>
+<button>Apply settings</button><a href="<?=$link($choice,$id,true)?>">Reset</a>
 </div>
-<details class="multipliers" <?=$scenario ? 'open' : ''?>>
-<summary>Company weights · <?=$weights['w'] != $defaults['w'] ? 'Custom scenario' : 'All equal at 1×'?></summary>
+<details class="multipliers" <?=$scenario || isset($_GET['issuers']) ? 'open' : ''?>>
+<summary>Company weights · <?=$weights['w'] ? 'Custom scenario' : 'All equal at 1×'?></summary>
 <p>Set 0.25× to 5× per company. These are your assumptions about relative importance. We have no comparable historical market values for this sample.</p>
 <div class="multipliers-grid">
-<?php foreach ($companies as $code => $company): ?>
-<label><?=e($company)?> <input type="number" required step="any" name="w[<?=e($code)?>]" min="0.25" max="5" value="<?=$weights['w'][$code]?>"></label>
-<?php endforeach ?></div></details>
+<?php foreach (array_diff_key($weights['w'],array_flip(array_column($companies,'id'))) as $code=>$weight): ?>
+<input type="hidden" name="w[<?=e((string)$code)?>]" value="<?=$weight?>">
+<?php endforeach; foreach ($companies as $company): $code=$company['id']; ?>
+<label><?=e($company['name'])?> <input type="number" required step="any" name="w[<?=e($code)?>]" min="0.25" max="5" value="<?=$weights['w'][$code]??1?>"></label>
+<?php endforeach ?></div><?php pager('issuers',$moreCompanies,'weights'); ?></details>
 </form>
 <details><summary>How the score works</summary>
 <p><a href="?<?=e(http_build_query($classic))?>">Try the classic 85% PageRank damping factor</a> with your applied weights. The default here is 35% to give more weight to documented service.</p>
@@ -980,36 +1052,41 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <p>Network share controls how much score flows between fellow directors at each step. A pair gets one link for their first shared company and the repeat percentage for each additional company. Set network share to zero for service alone. Scores settle after <?=$score['iterations']?> iterations in this scenario.</p>
 <p>The top score is 100. Company filters keep the global ranking. Bookmark the URL after recalculating to retain your weights. Scores reflect the records available and cannot establish personal power or favouritism.</p>
 </details>
-</aside>
+</details>
+<h2 class="model" id="ranked">Relative model score</h2>
 <main>
 <nav aria-label="Companies"><h3>Companies</h3>
-<a class="line" href="<?=$link()?>" aria-current="<?=$choice===''?'true':'false'?>">All companies <b><?=count($people)?></b></a>
-<?php foreach ($companies as $code => $company): ?>
-<a class="line" href="<?=$link($code)?>" aria-current="<?=$choice===$code?'true':'false'?>"><?=e($company)?> <b><?=count($graph['members'][$code])?></b></a>
-<?php endforeach ?></nav>
+<a class="line" href="<?=$link()?>" aria-current="<?=$choice===''?'true':'false'?>">All companies <b><?=$peopleCount?></b></a>
+<?php foreach ($companies as $c): ?>
+<a class="line" href="<?=$link($c['id'])?>" aria-current="<?=$choice===$c['id']?'true':'false'?>"><?=e($c['name'])?> <b><?=$c['seats']?></b></a>
+<?php endforeach; pager('issuers',$moreCompanies,'ranked'); ?></nav>
 <nav aria-label="People"><h3>People · score</h3>
-<?php foreach ($ids as $key): ?>
-<a class="line" href="<?=$link($choice,$key)?>#profile" aria-current="<?=$id===$key?'true':'false'?>"><span><?=e($people[$key]['name'])?></span> <b><?=number_format($scores[$key]['score'],1)?></b></a>
-<?php endforeach ?></nav>
+<?php foreach ($ranked as $r): ?>
+<a class="line" href="<?=$link($choice,$r['person'])?>#profile" aria-current="<?=$id===$r['person']?'true':'false'?>"><span><?=e($r['name'])?></span> <b><?=number_format($r['score'],1)?></b></a>
+<?php endforeach; pager('ranks',$moreRanked,'ranked'); ?></nav>
 <article id="profile">
-<div class="score"><div><small>RANK <?=$score['place']?> OF <?=count($people)?></small><h2><?=e($person['name'])?></h2></div><strong><?=number_format($score['score'],1)?></strong></div>
+<div class="score"><div><small>RANK <?=$score['place']?> OF <?=$peopleCount?></small><h2><?=e($person['name'])?></h2></div><strong><?=number_format($score['score'],1)?></strong></div>
 <div class="split"><span>Service <b><?=number_format($score['service'],1)?></b></span><span>Network <b><?=number_format($score['network'],1)?></b></span></div>
-<details class="contributions"><summary>Network contributions · <?=$score['iterations']?> iterations</summary>
+<details id="contributions" class="contributions" <?=isset($_GET['contributions'])?'open':''?>><summary>Network contributions · <?=$score['iterations']?> iterations</summary>
 <p>Each row shows points received from a colleague and points passed back in the final calculation. Received points add up to the network component before rounding.</p>
-<?php foreach ($incoming as $peer => $amount): ?>
-<div class="peer"><a href="<?=$link('', $peer)?>#profile"><?=e($people[$peer]['name'])?></a><span>In <?=number_format($amount,2)?> · Out <?=number_format($scores[$peer]['incoming'][$id],2)?></span></div>
-<?php endforeach ?>
+<?php foreach ($incoming as $peer): ?>
+<div class="peer"><a href="<?=$link('', $peer['person'])?>#profile"><?=e($peer['name'])?></a><span>In <?=number_format($peer['received'],2)?> · Out <?=number_format($peer['sent'],2)?></span></div>
+<?php endforeach; pager('contributions',$moreIncoming,'contributions'); ?>
 <?php if (!$incoming): ?><p>No shared board records.</p><?php endif ?>
 </details>
-<?php if ($scenario): ?><p>Default rank <?=$baseline[$id]['place']?> · Default score <?=number_format($baseline[$id]['score'],1)?> · Rank and score can move in different directions as the leader changes.</p><?php endif ?>
-<div class="facts"><?=count($person['years'])?> calendar <?=count($person['years'])===1?'year':'years'?> · <?=$boardCount?> board<?=$boardCount===1?'':'s'?> · <?=count($peers)?> fellow directors</div>
-<p><?=array_sum(array_map('count', $person['years']))?> board-years · <?=count($repeated)?> repeated connections across companies</p>
+<?php if ($scenario): ?><p>Default rank <?=$baseline['place']?> · Default score <?=number_format($baseline['score'],1)?> · Rank and score can move in different directions as the leader changes.</p><?php endif ?>
+<div class="facts"><?=$calendar?> calendar <?=$calendar===1?'year':'years'?> · <?=$facts['boards']?> board<?=$facts['boards']===1?'':'s'?> · <?=$peerStats['peers']?> fellow directors</div>
+<p><?=$facts['years']?> board-years · <?=$peerStats['repeated']?> repeated connections across companies</p>
 <?php if (empty($person['seats'][0]['appointed'])): ?><p class="warning">Snapshot only. The appointment date is unknown, so only the observation year counts.</p><?php endif ?>
-<details id="appointments" <?=isset($_GET['saved']) || isset($_GET['review'])?'open':''?>>
-<summary>Appointee gender · <?=count($person['seats'])?> seat records</summary>
+<details id="appointments" <?=isset($_GET['saved']) || isset($_GET['review']) || isset($_GET['reviews'])?'open':''?>>
+<summary>Appointee gender · <?=$db->value('SELECT count(*) FROM seat WHERE person=?',[$id])?> seat records</summary>
 <?php if (isset($_GET['saved'])): ?><p role="status">Review saved.</p><?php endif ?>
 <p>Record only what a public source explicitly states for this appointee. Leave uncertain records unreported. This field has no effect on PageRank.</p>
-<?php foreach (appointmentRows($graph,$reviews) as $key=>$row): if ($row['id']!==(string)$id) continue; ?>
+<?php
+[$appointments,$moreReviews]=windowRows($db,"SELECT s.appointment,s.appointed date,c.name company,coalesce(r.gender,'unknown') gender,coalesce(r.source,'') source
+    FROM seat s JOIN entity c ON c.kind='company' AND c.id=s.company LEFT JOIN review r USING(appointment)
+    WHERE s.person=? GROUP BY s.appointment ORDER BY min(s.sid)",[$id],'reviews');
+foreach ($appointments as $row): $key=$row['appointment']; ?>
 <p><b><?=e($row['company'])?></b> · <?=e($row['date'] ?: 'Start unknown')?> · <?=GENDER_LABELS[$row['gender']]?>
 <?php if ($row['source']): ?><a href="<?=e($row['source'])?>" rel="noreferrer" target="_blank">Evidence ↗</a><?php endif ?></p>
 <?php if ($hosted): ?>
@@ -1022,7 +1099,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <label>Public HTTPS source · required for a reported value<input type="url" name="source" placeholder="https://" maxlength="1500" value="<?=e($row['source'])?>"></label>
 <button>Save review</button>
 </form>
-<?php endif; endforeach ?>
+<?php endif; endforeach; pager('reviews',$moreReviews,'appointments'); ?>
 <p><a href="?stats=1#appointments">View appointment totals →</a></p>
 </details>
 <?php if (!empty($person['ages'])): ?>
@@ -1033,25 +1110,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <?php endforeach ?>
 <p>Age is excluded from the ranking. Education dates require separate evidence.</p></details>
 <?php endif ?>
-<?php foreach ($person['promotions'] ?? [] as $code => $event): ?>
-<p class="promotion"><strong>Director to CEO · <?=e($companies[$code])?></strong><br>
-Director from <?=e($event['appointed'])?> → CEO from <?=e($event['ceo'])?><br>
-+<?=number_format($score['awards'][$code],2)?> service points in <?=$event['year']?> · <a href="<?=e($event['source'])?>">Appointment evidence ↗</a></p>
-<?php endforeach ?>
-<details class="points"><summary><?=number_format($score['points'],2)?> weighted service points · View by year</summary>
-<?php foreach ($score['years'] as $year => $seats): ?>
-<div class="year"><b><?=$year?></b> <?php foreach ($seats as $code => $points): ?><span><?=e($companies[$code])?> +<?=number_format($points,2)?></span><?php endforeach ?></div>
-<?php endforeach ?>
-<p>Service points set the initial share before network calculations and scaling.</p></details>
-<?php foreach ($person['seats'] as $seat): ?>
-<section><strong><?=e($seat['company'])?></strong> · <?=e($seat['role'])?>
-<p><?=$seat['appointed'] ? 'Appointed '.e($seat['appointed']).' · Listed in ' : 'Start unknown · Observed on '?><a href="<?=e($seat['source'])?>"><?=e($seat['roster'])?> ↗</a>
-<?php if ($seat['note']): ?><br><?=e($seat['note'])?><?php endif ?></p>
-<div class="links">
-<?php foreach ($graph['rosters'][$seat['code']][$seat['roster']] as $peer => $_): if ($peer === $id) continue; ?>
-<a href="<?=$link($seat['code'],$peer)?>#profile"><?=e($people[$peer]['name'])?><?=isset($repeated[$peer])?' · '.count($repeated[$peer]).' boards':''?></a>
-<?php endforeach ?></div></section>
-<?php endforeach ?>
+<?php serviceHistory($db,$id,$weights,$score); ?>
 </article></main>
 <footer>Macquarie Group coverage includes only shared directors named in the Bank report. The two entities count separately. Partial calendar years count once per board from the reported appointment through the roster year. Company secretaries without a board seat are excluded. Names link only when a roster shows co-service. Cross-company identities require verification. Coverage is incomplete.</footer>
 <?php pageEnd(); ?>
@@ -1147,7 +1206,7 @@ unset($boards);
 
 $path = __DIR__.'/profiles.json';
 $profiles = json_decode(file_get_contents(is_file($path) ? $path : __DIR__.'/../snapshot.json'), true, 512, JSON_THROW_ON_ERROR);
-$profiles = array_filter($profiles, fn($p) => !isset($p['ticker']) && empty($p['network_only']));
+$profiles = array_filter($profiles, fn($p) => !isset($p['board']) && empty($p['network_only']));
 if ($hosted) {
     foreach (REPORTS as $code=>[$companyName]) {
         $saved = savedReport($home,$code);

@@ -1,0 +1,273 @@
+<?php
+declare(strict_types=1);
+
+/** The private catalogue combines the small release snapshot with streamed imports. */
+final class ResearchStore {
+    private PDO $db;
+    private array $writes=[];
+
+    public function __construct(string $home, array $snapshot, array $boards) {
+        if (!extension_loaded('pdo_sqlite')) throw new RuntimeException('Enable PHP PDO SQLite for the research directory.');
+        if (!is_dir($home) && !mkdir($home,0700,true) && !is_dir($home)) throw new RuntimeException('Research directory unavailable');
+        $file=$home.'/research.sqlite';
+        if (is_link($file)) throw new RuntimeException('Refusing linked database');
+        $this->db=new PDO('sqlite:'.$file,null,null,[
+            PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
+        ]);
+        if (version_compare($this->value('SELECT sqlite_version()'),'3.33.0','<')) {
+            throw new RuntimeException('The research directory requires SQLite 3.33 or newer.');
+        }
+        $this->exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=15000; PRAGMA temp_store=FILE');
+        if (!$this->value('PRAGMA user_version')) {
+            chmod($file,0600);
+            $this->create($home);
+        }
+        // Version the derived index independently from the durable tables.
+        $seed=hash('sha256',json_encode([2,$snapshot,$boards],JSON_THROW_ON_ERROR));
+        if ($this->value('SELECT seed FROM state')!==$seed) {
+            $this->transaction(function () use ($seed,$snapshot,$boards) {
+                if ($this->value('SELECT seed FROM state')===$seed) return;
+                $this->exec("DELETE FROM seat WHERE seeded=1; UPDATE entity SET seeded=0 WHERE seeded=1");
+                $this->seed($snapshot,$boards);
+                // Retain an old release identity if a private observation still references it.
+                $this->exec("DELETE FROM entity WHERE seeded=0 AND private=0
+                    AND NOT EXISTS (SELECT 1 FROM seat WHERE person=entity.id AND entity.kind='person')
+                    AND NOT EXISTS (SELECT 1 FROM seat WHERE company=entity.id AND entity.kind='company')
+                    AND NOT EXISTS (SELECT 1 FROM relation WHERE src_kind=entity.kind AND src=entity.id)
+                    AND NOT EXISTS (SELECT 1 FROM relation WHERE dst_kind=entity.kind AND dst=entity.id)");
+                $this->run('UPDATE state SET seed=?',[$seed]);
+                $this->rebuild();
+            });
+        }
+    }
+
+    public function exec(string $sql): void { $this->db->exec($sql); }
+    public function run(string $sql,array $args=[]): PDOStatement {
+        $stmt=$this->db->prepare($sql);
+        $stmt->execute($args);
+        return $stmt;
+    }
+    public function value(string $sql,array $args=[]): mixed { return $this->run($sql,$args)->fetchColumn(); }
+    public function row(string $sql,array $args=[]): ?array { return $this->run($sql,$args)->fetch() ?: null; }
+    public function rows(string $sql,array $args=[]): array { return $this->run($sql,$args)->fetchAll(); }
+
+    private function transaction(callable $work): void {
+        $this->exec('BEGIN IMMEDIATE');
+        try {
+            $work();
+            $this->exec('COMMIT');
+        } catch (Throwable $e) {
+            $this->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    private function create(string $home): void {
+        $this->transaction(function () use ($home) {
+            if ($this->value('PRAGMA user_version')) return;
+            $this->exec(<<<'SQL'
+CREATE TABLE state(seed TEXT, revision INTEGER NOT NULL);
+INSERT INTO state VALUES('',0);
+CREATE TABLE entity(
+    kind TEXT NOT NULL CHECK(kind IN ('company','person')), id TEXT NOT NULL, name TEXT NOT NULL,
+    ticker TEXT NOT NULL, sector TEXT NOT NULL, search TEXT NOT NULL,
+    seeded INTEGER NOT NULL, private INTEGER NOT NULL, PRIMARY KEY(kind,id)
+);
+CREATE INDEX entity_name ON entity(kind,name COLLATE NOCASE,id);
+CREATE INDEX entity_sector ON entity(kind,sector);
+CREATE TABLE seat(
+    sid INTEGER PRIMARY KEY, person TEXT NOT NULL, company TEXT NOT NULL,
+    person_kind TEXT GENERATED ALWAYS AS ('person'), company_kind TEXT GENERATED ALWAYS AS ('company'),
+    roster TEXT NOT NULL, role TEXT NOT NULL, appointed TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL,
+    source TEXT NOT NULL, note TEXT NOT NULL, evidence TEXT NOT NULL, document TEXT NOT NULL,
+    ceo TEXT NOT NULL, transition INTEGER, ages TEXT NOT NULL, seeded INTEGER NOT NULL,
+    appointment TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
+    FOREIGN KEY(person_kind,person) REFERENCES entity(kind,id),
+    FOREIGN KEY(company_kind,company) REFERENCES entity(kind,id)
+);
+CREATE INDEX career ON seat(person,company,roster);
+CREATE INDEX by_person ON seat(person,sid);
+CREATE INDEX by_company ON seat(company,last DESC,sid);
+CREATE INDEX roster ON seat(company,roster,person);
+CREATE INDEX observed ON seat(last,company);
+CREATE INDEX by_role ON seat(role,person);
+CREATE INDEX by_appointment ON seat(appointment);
+CREATE TABLE relation(
+    rid INTEGER PRIMARY KEY, src_kind TEXT NOT NULL, src TEXT NOT NULL, label TEXT NOT NULL,
+    dst_kind TEXT NOT NULL, dst TEXT NOT NULL, observed TEXT NOT NULL, source TEXT NOT NULL,
+    note TEXT NOT NULL, UNIQUE(src_kind,src,label,dst_kind,dst,observed,source,note),
+    FOREIGN KEY(src_kind,src) REFERENCES entity(kind,id),
+    FOREIGN KEY(dst_kind,dst) REFERENCES entity(kind,id)
+);
+CREATE INDEX outgoing ON relation(src_kind,src,rid);
+CREATE INDEX incoming ON relation(dst_kind,dst,rid);
+CREATE TABLE term(person TEXT, company TEXT, start INTEGER, finish INTEGER, years INTEGER, bonus INTEGER,
+    PRIMARY KEY(person,company,start)) WITHOUT ROWID;
+CREATE TABLE promotion(person TEXT, company TEXT, sid INTEGER, year INTEGER, PRIMARY KEY(person,company)) WITHOUT ROWID;
+CREATE TABLE member(person TEXT PRIMARY KEY, cohort INTEGER);
+CREATE INDEX cohort_members ON member(cohort);
+CREATE TABLE cohort(id INTEGER PRIMARY KEY, size INTEGER);
+CREATE TABLE tie(a INTEGER,b INTEGER,shared INTEGER,PRIMARY KEY(a,b)) WITHOUT ROWID;
+CREATE TABLE review(appointment TEXT PRIMARY KEY, gender TEXT NOT NULL, source TEXT NOT NULL, recorded INTEGER NOT NULL);
+CREATE VIEW appointments AS
+  SELECT s.appointment,s.person id,s.company code,s.appointed date,
+    CASE WHEN s.appointed<>'' THEN s.first END year,coalesce(r.gender,'unknown') gender,coalesce(r.source,'') source
+  FROM seat s LEFT JOIN review r USING(appointment) GROUP BY s.appointment;
+PRAGMA user_version=1;
+SQL);
+            // Migrate the original private reviews only once. Leave the JSON file untouched.
+            if (defined('OBC_DIRECTORY') && is_file($home.'/appointment-reviews.json')) {
+                foreach (ObcInstaller::readJson($home.'/appointment-reviews.json') as $key=>$r) {
+                    $this->run('INSERT INTO review VALUES (?,?,?,?)',[$key,$r['gender'],$r['source'],$r['recorded']]);
+                }
+            }
+        });
+    }
+
+    private function write(string $sql,array $args): int {
+        $stmt=$this->writes[$sql] ??= $this->db->prepare($sql);
+        $stmt->execute($args);
+        return $stmt->rowCount();
+    }
+
+    private function entity(string $kind,string $id,string $name,string $ticker,string $sector,bool $seed): int {
+        $args=[$kind,$id,$name,$ticker,$sector,mb_strtolower($name.' '.$ticker.' '.$id),(int)$seed,(int)!$seed];
+        $changed=$this->write('INSERT INTO entity VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(kind,id) DO NOTHING',$args);
+        if (!$changed) {
+            $current=$this->row('SELECT * FROM entity WHERE kind=? AND id=?',[$kind,$id]);
+            if ($current['name']!==$name || $current['ticker']!==$ticker || $current['sector']!==$sector) {
+                if (!$seed || $current['private'] || $current['seeded']) throw new InvalidArgumentException("Conflicting $kind ID $id");
+                $this->run('UPDATE entity SET name=?,ticker=?,sector=?,search=? WHERE kind=? AND id=?',
+                    [$name,$ticker,$sector,$args[5],$kind,$id]);
+            }
+            if ($seed && !$current['seeded']) $this->run('UPDATE entity SET seeded=1 WHERE kind=? AND id=?',[$kind,$id]);
+        }
+        return $changed;
+    }
+
+    private function seat(array $r,bool $seed): int {
+        $person=self::id($r,'person_id');
+        $company=self::id($r,'company_id');
+        $last=$r['year']??null;
+        if (!is_int($last) || $last<1800 || $last>2200) throw new InvalidArgumentException('Expected observation year 1800–2200');
+        $appointed=self::field($r,'appointed','');
+        $first=$appointed===''?$last:self::year($appointed);
+        if ($first>$last) throw new InvalidArgumentException('Appointment after observation');
+        $ceo=self::field($r,'ceo_appointed','');
+        if (!$seed && $ceo!=='' && !laterCeoStart($appointed,$ceo,$last)) {
+            throw new InvalidArgumentException('CEO transition needs a confirmed earlier appointment and a dated CEO start');
+        }
+        $transition=$ceo!=='' && laterCeoStart($appointed,$ceo,$last) ? (int)substr($ceo,-4) : null;
+        $roster=self::field($r,'roster_label',$last.' annual report');
+        if (!preg_match('/^'.$last.'\b/',$roster)) throw new InvalidArgumentException('Roster must start with the observation year');
+        $type=self::field($r,'evidence','report');
+        if ($type==='snapshot' && !isset($r['roster_label'])) throw new InvalidArgumentException('Snapshots require a dated roster_label');
+        if (!in_array($type,['snapshot','report'],true)) throw new InvalidArgumentException('Unknown evidence type');
+        $args=[$person,$company,$roster,self::field($r,'role'),$appointed,$first,$last,self::source($r),
+            self::field($r,'detail',''),$type,self::field($r,'document',''),$ceo,$transition,
+            json_encode($r['age_observations']??[],JSON_THROW_ON_ERROR)];
+        $key=hash('sha256',json_encode([$person,$company,$appointed],JSON_THROW_ON_ERROR));
+        return $this->write('INSERT INTO seat(person,company,roster,role,appointed,first,last,source,note,evidence,document,
+            ceo,transition,ages,seeded,appointment,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(fingerprint) DO NOTHING',[...$args,(int)$seed,$key,hash('sha256',json_encode($args,JSON_THROW_ON_ERROR))]);
+    }
+
+    private static function year(string $value): int {
+        foreach (['Y','F Y','j F Y','Y-m','Y-m-d'] as $format) {
+            $date=DateTimeImmutable::createFromFormat('!'.$format,$value);
+            if ($date && $date->format($format)===$value && $date->format('Y')>=1800) return (int)$date->format('Y');
+        }
+        throw new InvalidArgumentException('Invalid appointment date');
+    }
+
+    private static function field(array $r,string $name,?string $default=null): string {
+        $v=$r[$name]??$default;
+        if (!is_string($v) || ($default===null && trim($v)==='') || str_contains($v,"\0")) {
+            throw new InvalidArgumentException("Invalid $name");
+        }
+        return trim($v);
+    }
+    private static function id(array $r,string $name): string {
+        $v=self::field($r,$name);
+        if (!preg_match('/^[a-zA-Z0-9_.~-]+$/D',$v)) throw new InvalidArgumentException("Invalid $name");
+        return $v;
+    }
+    private static function source(array $r): string {
+        $url=self::field($r,'source');
+        if (parse_url($url,PHP_URL_SCHEME)!=='https' || !filter_var($url,FILTER_VALIDATE_URL) || parse_url($url,PHP_URL_USER)!==null) {
+            throw new InvalidArgumentException('Expected an HTTPS source');
+        }
+        return $url;
+    }
+
+    private function seed(array $snapshot,array $boards): void {
+        // Defaults describe the bundled sample only. Unknown issuers require no code change.
+        $metadata=['BHP'=>['BHP','Materials'],'CBA'=>['CBA','Financials'],'WOW'=>['WOW','Consumer staples'],
+            'MBL'=>['','Financials'],'MGL'=>['MQG','Financials'],'BSL'=>['BSL','Materials'],'CPU'=>['CPU','Industrials']];
+        foreach ($snapshot as $r) {
+            if (isset($r['board']) || !preg_match('~director|chair~i',$r['role'])) continue;
+            $code=$r['company_id'];
+            [$ticker,$sector]=$metadata[$code]??['',''];
+            $this->entity('company',$code,$r['company'],$r['asx_code']??$ticker,$r['sector']??$sector,true);
+            $this->entity('person',$r['person_id'],$r['name'],'','',true);
+            if ($code==='MGL' && $r['year']===2024) $r['document']='Macquarie Bank annual report 2024';
+            $this->seat($r,true);
+        }
+        foreach ($boards as $code=>$board) {
+            $name=['BSL'=>'BlueScope Steel','CPU'=>'Computershare'][$code]??$board['company'];
+            $this->entity('company',(string)$code,$name,(string)$code,$metadata[$code][1]??'',true);
+            foreach ($board['directors'] as $director=>$role) {
+                $id=hash('sha256',$code."\0".$director);
+                $this->entity('person',$id,$director,'','',true);
+                $this->seat(['company_id'=>(string)$code,'person_id'=>$id,'role'=>$role,'year'=>(int)substr($board['checked'],0,4),
+                    'roster_label'=>substr($board['checked'],0,10),'source'=>BOARDS[$code]??$board['source'],'evidence'=>'snapshot'],true);
+            }
+        }
+    }
+
+    /** One transaction per stream. No whole-file decode and no network fetches. */
+    public function ingest($input): int {
+        $count=0;
+        $this->transaction(function () use ($input,&$count) {
+            $line=0;
+            $memberships=0;
+            while (($raw=fgets($input))!==false) {
+                ++$line;
+                if (trim($raw)==='') continue;
+                try {
+                    $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+                    if (!is_array($r)) throw new InvalidArgumentException('Expected an object');
+                    $type=self::field($r,'type');
+                    if ($type==='company' || $type==='person') {
+                        $count+=$this->entity($type,self::id($r,'id'),self::field($r,'name'),
+                            $type==='company'?self::field($r,'ticker',''):'',$type==='company'?self::field($r,'sector',''):'',false);
+                    } elseif ($type==='membership') {
+                        if (isset($r['age_observations'])) throw new InvalidArgumentException('Age evidence is only supported in reviewed releases');
+                        $memberships+=$this->seat($r,false);
+                    } elseif ($type==='relationship') {
+                        $from=self::id($r,'from_id'); $to=self::id($r,'to_id');
+                        $src=self::field($r,'from_kind'); $dst=self::field($r,'to_kind');
+                        if ($src===$dst && $from===$to) throw new InvalidArgumentException('Self relationship');
+                        $observed=self::field($r,'observed');
+                        self::year($observed);
+                        $count+=$this->write('INSERT INTO relation(src_kind,src,label,dst_kind,dst,observed,source,note)
+                            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',
+                            [$src,$from,self::field($r,'label'),$dst,$to,$observed,self::source($r),self::field($r,'detail','')]);
+                    } else throw new InvalidArgumentException('Unknown record type');
+                } catch (Throwable $e) {
+                    throw new InvalidArgumentException("Line $line: ".$e->getMessage(),0,$e);
+                }
+            }
+            if (!feof($input)) throw new RuntimeException('Input stopped unexpectedly');
+            $count+=$memberships;
+            if ($memberships) $this->rebuild();
+            elseif ($count) $this->exec('UPDATE state SET revision=revision+1');
+        });
+        return $count;
+    }
+
+    private function rebuild(): void {
+        ResearchRank::index($this);
+        $this->exec('UPDATE state SET revision=revision+1');
+    }
+}

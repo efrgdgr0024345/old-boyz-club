@@ -75,12 +75,13 @@ function profiles(string $code, string $pdf, string $textFile, string $binary = 
 // src/layout.php
 
 function pageStart(string $title,string $nonce): void {
+    $GLOBALS["uiNonce"] = $nonce;
 ?>
 <!doctype html>
 <html lang="en-AU">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title><?=e($title)?> · Boys in the real hood</title>
+<title><?=e($title)?> · Old Boyz Club</title>
 <style nonce="<?=e($nonce)?>">
 #activity{padding:18px;background:#fff;border-radius:12px;margin:0 0 22px;box-shadow:0 10px 28px #1c1c1e14}#activity ol{padding-left:22px;font-size:14px;margin-bottom:0}#activity progress{width:100%;accent-color:#007aff}
 :root{--ink:#1c1c1e;--teal:#1c1c1e;--line:#e5e5ea;--muted:#8e8e93;--paper:#f2f2f7;--action:#007aff;--radius:12px}
@@ -96,17 +97,6 @@ button,input,select{font:inherit;border-radius:12px;padding:10px 14px;border:1px
 button{cursor:pointer;background:var(--ink);border-color:var(--ink);color:white;font-weight:600;font-size:15px}
 button:hover{background:#3a3a3c}button:disabled{opacity:.6;cursor:wait}
 summary{cursor:pointer}
-.site{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0;border-bottom:1px solid var(--line);margin-bottom:32px}
-.site a{display:block;text-decoration:none;color:var(--teal);white-space:nowrap}
-.site .brand{display:flex;align-items:center;gap:10px;font:700 15px/1.1 Inter,Helvetica,system-ui;letter-spacing:-.03em;color:var(--ink)}
-.site .brand img{height:44px;width:auto;border-radius:8px;display:block}
-.colophon{margin:72px 0 8px;padding-top:28px;border-top:1px solid var(--line);text-align:center;color:var(--muted);font:500 15px/1.3 Inter,Helvetica,system-ui}
-.site nav,.site .account{display:flex;align-items:center;gap:2px;font:500 14px/1.4 system-ui}
-.site nav a,.site .account a{padding:11px 10px;border-radius:9px;text-align:center}
-.site a:hover{background:#e5e5ea}
-.site nav a[aria-current=page]{background:var(--ink);color:white}
-.site .account a{font-size:13px;color:var(--muted)}
-.site .account a[aria-current=page]{color:var(--ink);font-weight:650}
 .subnav{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font-size:14px}
 .lede{max-width:68ch;margin:8px 0 28px;color:#3a3a3c}
 .sheet{background:#fff;border-radius:16px;padding:22px 24px;margin:0 0 16px;box-shadow:0 10px 28px #1c1c1e14}
@@ -128,32 +118,396 @@ ol.steps{margin:8px 0 0;padding-left:1.2em}ol.steps li{margin:8px 0}
 .person{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 .person:first-child{border-top:0}
 @media(max-width:800px){.pair{grid-template-columns:1fr}.sheet{padding:18px 16px}}
-@media(max-width:1190px){.site{flex-wrap:wrap;gap:12px}.site nav{order:3;width:100%;justify-content:space-between}}
-@media(max-width:890px){body{padding-inline:14px}.site{margin-bottom:22px;padding:12px 0}.site nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));font-size:13px;gap:4px}.site nav a{padding:10px 2px;white-space:normal;display:grid;place-items:center;height:100%;background:#e5e5ea;overflow-wrap:anywhere}.site .account a{padding:10px 6px}.site .brand{font-size:15px}}
+
 <?php
 }
 
+function glyph(string $name): string {
+    $paths = [
+        'home'=>'M3 10l9-8 9 8v11h-7v-7h-4v7H3Z',
+        'network'=>'M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M12 8v4H5v3m7-3h7v3',
+        'companies'=>'M5 21V3h11v18M3 21h18V9h-5M9 7h3m-3 4h3m-3 4h3m-2 6v-3',
+        'people'=>'M5 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8m1 2q5 1 5 7',
+        'evidence'=>'M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h5',
+        'method'=>'M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15',
+        'workspace'=>'M3 7h18v14H3ZM8 7V3h8v4M3 12q9 4 18 0m-9 0v4',
+        'search'=>'M18 10a7.5 7.5 0 1 0-15 0 7.5 7.5 0 1 0 15 0m-2 6 5 5',
+        'arrow'=>'M3 12h17m-7-7 7 7-7 7','next'=>'m9 6 6 6-6 6',
+        'menu'=>'M3 5h18M3 12h18M3 19h18','lock'=>'M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3m-4 4v3',
+        'data'=>'M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0',
+        'compare'=>'m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5',
+    ];
+    return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="'.$paths[$name].'"/></svg>';
+}
+
 function pageNav(string $active, array $scenario=[]): void {
-    $tabs = ['cards'=>'Board cards','network'=>'Board network','crawler'=>'Crawler','documents'=>'Documents',
-        'archive'=>'2024 archive','stats'=>'Stats','method'=>'How PageRank works','agents'=>'Agents'];
+    $workspace=['crawler'=>'Collection','documents'=>'Documents','review'=>'Review','agents'=>'Agents','host'=>'Host'];
+    if ($active==='agents') $workspace=['agents'=>'Agents'];
+    if (defined('OBC_DIRECTORY') && $active!=='agents') $workspace['installer']='Updates';
+    $selected=isset($workspace[$active])?'workspace':match($active){
+        'cards'=>'companies','archive','stats'=>'evidence',default=>$active
+    };
+    $tabs=['home'=>'Overview','network'=>'Network','companies'=>'Companies','people'=>'People','evidence'=>'Evidence & coverage','method'=>'Method','workspace'=>'Workspace'];
+    $query=is_string($_GET['q']??null)?$_GET['q']:'';
 ?>
+:root{--ink:#15393b;--paper:#f6f5ef;--teal:#10585a;--action:#115e60;--muted:#536b6d;--line:#d7dfda;--mint:#e2efea;--serif:Georgia,'Liberation Serif',serif}
+body.app{margin:0 auto;max-width:1740px;padding:0 clamp(24px,3.4vw,64px) 40px calc(232px + 3.4vw);font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;background:var(--paper);color:var(--ink)}
+.app h1,.app h2,.word,.compact{font:700 clamp(36px,3.5vw,48px)/1.07 var(--serif);color:var(--ink);letter-spacing:-.04em;margin:0}
+.app h2{font-size:27px;letter-spacing:-.03em}
+.app p{line-height:1.55;max-width:74ch}
+.app a{color:var(--action);text-underline-offset:4px}
+.app :focus-visible{outline:3px solid #bb6713;outline-offset:3px}
+.app button,.app select,.app input,.app .primary,.app .secondary{min-height:44px;border-radius:8px;font:500 15px system-ui;padding:10px 15px}
+.app button,.app .primary,.app .secondary{display:inline-flex;align-items:center;justify-content:center;gap:12px;background:var(--action);color:white;border:1px solid transparent;text-decoration:none;font-weight:600}
+.app .secondary,.app .quiet{background:white;color:var(--ink);border-color:#bfcfc9}
+.app button:hover,.app .primary:hover,.app .secondary:hover,.app .secondary[aria-current=true]{background:#103f40;color:white}
+.app small,.app .tagline{display:block;color:var(--muted);font:13px/1.45 system-ui}
+.ico{width:20px;height:20px;flex:none;vertical-align:middle}
+.app .rail{position:fixed;inset:0 auto 0 0;display:flex;flex-direction:column;width:232px;background:#f0f0e9;border-right:1px solid var(--line);padding:30px 15px 20px;z-index:11;overflow:auto}
+.app .word,.app .compact{color:var(--ink);font-size:30px;text-decoration:none}
+.word,.tagline{margin-left:9px}.app .tagline{font-size:12px;margin-top:6px}
+.rail nav{display:flex;flex-direction:column;gap:6px;flex:1;margin-top:40px}
+.rail nav a,.app .locking{display:flex;align-items:center;gap:11px;padding:13px 12px;font:500 14px/1.5 system-ui;color:var(--ink);border-radius:8px;text-decoration:none}
+.rail nav a:nth-last-child(2){margin-top:auto;border-top:1px solid #ced9d3;border-radius:0}
+.rail nav a:hover,.issuer:hover,.plan:hover,.peerlist a:hover,#matches a:hover{background:var(--mint)}
+.rail nav a[aria-current]{background:var(--action);color:white;border-radius:8px;font-weight:650}
+.skip:not(:focus),.app #rail-toggle,.menu,.compact{position:absolute;clip-path:inset(50%);width:1px;height:1px;padding:0;min-height:0;overflow:hidden}
+.skip:focus{position:fixed;top:8px;left:8px;z-index:30;background:white;padding:12px}
+.appbar,.strip,.research .row,.buttons,.network-tools,.network-tools form,.filters,.worktabs,.peerlist{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.app .appbar{position:sticky;top:0;z-index:8;min-height:80px;background:var(--paper);padding:14px 0;flex-wrap:nowrap}
+#content{margin-bottom:24px;scroll-margin:90px}
+.finder{position:relative;flex:1;display:flex;align-items:center;max-width:760px;min-width:0}
+.finder>.ico{position:absolute;left:16px}
+.app #find{width:100%;padding-left:48px;border-color:#c9d6d0;background:#fff;color:var(--ink)}
+#matches,.scope>div{position:absolute;top:calc(100% + 8px);right:0;z-index:9;border:1px solid var(--line);background:white;box-shadow:0 12px 30px #173b3920;padding:16px;border-radius:12px;max-height:68vh;overflow:auto;font:14px/1.55 system-ui}
+#matches{left:0}#matches a{display:block;padding:9px;text-decoration:none;border-radius:6px}#matches b{display:block;padding:4px 10px;color:var(--muted)}
+.app .scope{position:relative;margin:0 0 0 auto}
+.scope>div{width:min(340px,90vw)}
+.app .scope summary,.partial,.callout{display:flex;align-items:center;gap:9px;background:var(--mint);color:#184c49;list-style:none;font:600 13px/1.5 system-ui;border-radius:7px;padding:11px 13px}
+.worktabs{gap:24px;border-bottom:1px solid #c9d5d0;margin-bottom:32px}
+.worktabs a{padding:10px 0;border-bottom:3px solid transparent;font-weight:550;font-size:14px;text-decoration:none}
+.worktabs a[aria-current]{border-color:var(--action)}
+.app .colophon{padding:22px 0;margin-top:42px;border-top:1px solid var(--line);font:13px system-ui;color:var(--muted)}
+.app .panel,.app .sheet,.app .records,.app .plan,.strip,.app #weights,.app #activity,.app .board{background:white;border:1px solid var(--line);border-radius:13px;padding:24px;box-shadow:none}
+.research>.panel,.research>.records,.research>.buttons,.research>.pair,.research>.filters{margin:22px 0}
+.research>p,.hero p,.inspector p{color:#415d60}
+.hero{position:relative;isolation:isolate;margin:30px 0}
+.overline{display:flex;align-items:center;gap:9px;color:var(--action);font:700 11px/1.5 system-ui;text-transform:uppercase;letter-spacing:.15em;margin-bottom:14px}
+.hero .overline:before{content:"";width:28px;height:2px;background:#bb8543}
+.hero h1{font-size:clamp(50px,4.95vw,78px);line-height:.99;letter-spacing:-.055em}
+.hero p{max-width:min(490px,55%);margin:16px 0 22px;font-size:17px}
+.constellation{position:absolute;right:0;top:0;height:100%;width:46%;fill:none;stroke:#7aa8a0;stroke-width:1;z-index:-1}
+.app .strip{padding:14px 20px;font-size:14px;gap:12px;margin-bottom:20px}
+.strip>span:first-of-type{border-left:1px solid var(--line);padding-left:16px}
+.partial{padding:5px 10px;background:#fff3da;color:#855300;font-size:12px}
+.partial:before{content:"";background:#c38421;border-radius:50%;width:7px;height:7px}
+.strip a,.research .row a,.network-tools>a{margin-left:auto;text-decoration:none;font-weight:650;font-size:14px}
+.overview-grid,.explorer{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(300px,1fr);gap:20px}
+.overview-grid>.panel{display:flex;flex-direction:column}
+.research .row{margin-bottom:18px}.research .row a+a{margin-left:0}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;flex:1}
+.issuer,.app .plan,.ways a{color:var(--ink);background:white;display:flex;align-items:center;gap:12px;text-decoration:none}
+.app .issuer{border-radius:9px;border:1px solid var(--line);padding:14px;color:var(--ink)}
+.app .issuer:hover,.app .plan:hover{background:#f3f9f6;border-color:#8eb4a9}
+.issuer strong,.plan strong{display:block;font:700 18px/1.15 var(--serif);letter-spacing:-.025em}
+.issuer small,.plan small,.ways small{margin-top:5px}
+.initial{display:grid;place-items:center;background:#dfede6;height:43px;width:42px;flex:none;border-radius:7px;font:bold 25px var(--serif);color:#1d5551}
+.issuer:nth-child(3n) .initial{background:#e9ebe0}
+.issuer>.ico,.plan>.ico:last-child{margin-left:auto;width:16px}
+.sidecards{display:grid;gap:14px;grid-template-rows:1fr auto}
+.inkcard{background:linear-gradient(120deg,#145958,#103b3c);color:white;border-radius:13px;padding:24px 26px;display:flex;flex-direction:column;justify-content:space-between}
+.inkcard h2{color:white;font-size:32px;line-height:1}
+.chain{display:flex;gap:9px;align-items:center;margin:22px 0;color:#b9e2d7}
+.chain i{flex:1;height:1px;background:#8cbbb3;position:relative}
+.chain i:after{content:"";display:block;width:6px;height:6px;background:#d6af6d;border-radius:50%;margin:-2.5px auto}
+.chain .ico{width:27px;height:27px}
+.inkcard a{color:white;text-decoration:none;font-size:15px;font-weight:600}.inkcard a svg{margin-left:10px}
+.app .plan{padding:18px 20px}
+.ways{margin-top:20px}.ways>div{display:grid;grid-template-columns:repeat(3,1fr);margin-top:20px}
+.ways a{align-items:start;padding:0 20px;border-left:1px solid var(--line);font-size:15px}
+.ways a:first-child{padding-left:0;border:none}.ways .ico{width:26px;height:26px}
+.app .filters,.network-tools{margin:24px 0;align-items:end;gap:12px}
+.app .filters label,.network-tools label{display:grid;gap:6px;font-size:13px;font-weight:600;flex:1;min-width:135px}
+.filters label>*{width:100%;min-width:0}.filters>a{padding:10px 0;font-size:14px}
+.app .records{padding:0;overflow:auto}
+.records table{border-collapse:collapse;width:100%;font-size:14px}
+.records th,.records td{padding:16px;text-align:left;border-bottom:1px solid var(--line)}
+.records th{background:#e6ede9;white-space:nowrap}.records tr:last-child td{border:none}
+.records a,.backlink{font-weight:600;text-decoration:none}.records tbody tr:hover{background:#f5faf8}
+.backlink{display:inline-block;margin-bottom:22px}
+.citation{display:inline-flex;align-items:center;gap:6px;font-size:14px}.citation svg{width:17px}
+.app .callout{display:block;font:14px/1.6 system-ui;padding:18px;margin-top:24px}
+.ref{display:none;position:fixed;inset:0;background:#102f3266;z-index:22}
+.ref:target,.ref.open{display:block}
+.refbody{background:white;margin-left:auto;width:min(455px,100%);height:100%;overflow:auto;padding:32px}
+.refbody dt{font-size:13px;color:var(--muted)}.refbody dd{margin:4px 0 16px}
+.close-ref{float:right;font-size:28px;text-decoration:none}
+.close-ref.return{display:block;float:none;margin:24px 0;font-size:15px;text-decoration:underline}
+.network-tools form{align-items:end}.network-tools select{max-width:280px}
+.explorer{margin-bottom:20px}.explorer .panel{min-width:0}
+.diagram{display:flex;align-items:center;justify-content:center;gap:64px;padding:24px 0;margin:16px 0;background:radial-gradient(#dce6e0 1px,transparent 1px) 0 0/16px 16px}
+.diagram a{display:flex;align-items:center;justify-content:center;gap:9px;text-decoration:none;font-weight:600;font-size:14px;text-align:center;position:relative}
+.diagram .rootnode{width:126px;flex:none;aspect-ratio:1;border-radius:50%;background:var(--action);color:white;flex-direction:column;padding:12px}
+.branches{display:grid;gap:14px;position:relative}
+.branches a{border:1px solid #a8beb6;background:white;border-radius:8px;min-height:62px;padding:8px;width:190px}
+.branches a[aria-current]{outline:2px solid var(--action);background:var(--mint);color:var(--ink)}
+.branches:before,.diagram a:before{content:"";position:absolute;right:100%;width:32px;border-top:1px solid #7fa29a;top:50%}
+.diagram .rootnode:before{left:100%}
+.branches:before{right:calc(100% + 32px);top:31px;bottom:31px;width:0;border-left:1px solid #7fa29a}
+.peerlist{gap:8px;margin:14px 0}.peerlist a{font:500 14px system-ui;text-decoration:none;border-radius:7px;background:#edf4f1;padding:11px}
+.app #weights{scroll-margin-top:90px}.app #weights>summary{font-size:16px;color:var(--action)}
+.app .model{margin:32px 0 16px}.app .inspector p{margin:10px 0 18px}
+.app :is(.sheet,.records,.panel,.rail,.appbar) a:hover{text-decoration:underline}
+.app .intro h1,.app .crawl-top h1{font-family:var(--serif)}
+.app .intro{margin-top:0}.app .intro p{color:var(--muted)}
+.app .sheet,.app table,.app article,.app .c-panel{box-shadow:none}
+.app :is(article,nav,section,main,.panel,.sheet){min-width:0;overflow-wrap:anywhere}
+.app :is(h1,h2,h3,p,summary)[id],.app :is(article,section,details)[id]{scroll-margin-top:90px}
+.app .danger{background:#fff1ec;color:#993630}
+@media(max-width:1279px){
+ body.app{padding-inline:4vw}
+ .app .rail{display:none;padding-top:64px}
+ .app #rail-toggle:checked~.rail{display:flex}
+ #rail-toggle:checked~.scrim{position:fixed;inset:0;z-index:10;background:#10303266}
+ .app #rail-toggle,.menu,.compact{position:static;clip-path:none;width:auto;height:auto;overflow:visible}
+ .app #rail-toggle{position:fixed;opacity:0;pointer-events:none}
+ .menu{display:grid;place-items:center;width:44px;height:44px;cursor:pointer}
+ #rail-toggle:focus-visible~.appbar .menu{outline:3px solid #b57a24}
+ .app .compact{font-size:24px;white-space:nowrap}
+ .app .hero h1{font-size:clamp(46px,6.2vw,72px)}
+}
+@media(max-width:1000px){
+ .overview-grid,.explorer{grid-template-columns:1fr}
+ .sidecards{grid-template-columns:1fr 1fr;grid-template-rows:auto}
+ .strip>span:first-of-type{border:none;padding:0}
+ .app .scope summary{font-size:12px}
+ .network-tools>a{margin:0}
+}
+@media(max-width:767px){
+ body.app{padding:0 16px 40px}
+ .app .appbar{flex-wrap:wrap;padding:8px 0 12px;gap:6px}
+ .app .compact{font-size:22px}.app .locking{font-size:0;gap:0;padding:6px}
+ .finder{order:5;flex-basis:100%}.app #find{font-size:16px}
+ .scope .ico{display:none}.app .scope summary{padding:8px;font-size:11px}
+ .scope>div{position:fixed;top:50px;right:4vw}
+ #content{margin-bottom:16px}.worktabs{gap:4px 16px;margin-bottom:24px}
+ .hero{margin:18px 0 24px}.app .hero h1{font-size:clamp(36px,10.6vw,54px)}
+ .hero p{max-width:100%;font-size:16px}.constellation{display:none}
+ .app .strip{gap:8px;padding:14px}.strip span:first-of-type{order:4;width:100%}
+ .strip a{margin:0;order:5}.app .panel{padding:18px}
+ .tiles,.ways>div,.sidecards{grid-template-columns:1fr}
+ .buttons{gap:8px}.buttons .primary,.buttons .secondary{padding:12px 10px;font-size:14px;gap:5px}
+ .app h2{font-size:24px}.app .issuer{padding:12px}.ways a{padding:14px 0;border:none}
+ .research .row{gap:8px}.research .row a{font-size:13px}.app .records{border:0;background:none}
+ .records :is(table,tbody,tr,td){display:block}.records thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+ .records tr{background:white;border:1px solid var(--line);padding:14px;border-radius:12px;margin-bottom:10px}
+ .records td{border:0;padding:5px 0}.records td:first-child{font-size:18px}
+ .records td[data-label]{display:grid;grid-template-columns:96px auto}
+ .records td[data-label]:before{content:attr(data-label);color:var(--muted)}
+ .network-tools form{width:100%}.network-tools select{width:100%;max-width:none}
+ .diagram{gap:32px}.diagram .rootnode{width:100px;font-size:12px}
+ .branches a{width:min(40vw,170px);font-size:12px}.branches a .ico{display:none}
+ .diagram a:before{width:16px}.branches:before{right:calc(100% + 16px)}
+ .app .refbody{padding:22px}.app .copy{margin-top:8px}
+ .app :is(article,section,details)[id],.app #weights,#content{scroll-margin-top:125px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+.app .map h2,.app .top h2{color:white}
+.app.cards article{--ink:#14494a;--accent:#c2e5db}
+.app.cards .top small{color:#c2e5db}.app.cards .row{margin:0}
+.app .desk summary,.app .method-note summary{font:700 20px var(--serif);padding:10px 0}
+.app .method-note{margin:16px 0}
+.app .method-note p{margin-bottom:12px}
+.app .c-layout .c-panel{overflow:auto}
+.app .matrix-wrap{overflow:auto}
+.app .matrix{min-width:1250px}
+.app .matrix th:first-child{width:180px;position:sticky;left:0;background:white}
+.app .c-layout #evidence{top:90px}
+.app .c-stats strong{color:white}
+.rail-close{display:none}
+@media(max-width:1279px){.rail-close{display:block;position:absolute;top:10px;right:16px;padding:10px;cursor:pointer}}
+@media(max-width:767px){.app .c-layout #evidence{position:static}html{scrollbar-gutter:auto}}
+body:has(.ref.open){overflow:hidden}
+@media(max-width:767px){.app #find::placeholder{font-size:13px}.app .records thead{width:1px;left:0;overflow:hidden}.app .appbar{position:relative}}
+.app .map small{color:#c3ebe0}
+.app .c-stat small{color:#c3ebe0}
+.app .map .node{color:white}
+.app .warning,.app .c-warning{color:#784f00;background:#fff3da}
+.app .desk .sheet>summary{list-style-position:inside}
+.app #refresh{margin-bottom:16px}
+.app .refbody .close-ref:not(.return){display:grid;place-items:center;width:44px;height:44px}
+.app .refbody h2{margin-bottom:6px}
+@media(max-width:360px){.app .compact{font-size:19px}.app .scope summary{padding:7px;font-size:10px}.app .menu{width:32px}.app .locking{padding:2px}}
+.paging,.relation{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;font-size:14px}
+.paging{margin:14px 0;justify-content:center;color:var(--muted)}
+.paging a{padding:10px 0;font-weight:600;text-decoration:none}
+.relation{padding:14px 0;border-bottom:1px solid var(--line)}
+.relation:last-child{border:0}.relation a:first-child{font-weight:650}
+.relation a:last-of-type{margin-left:auto}.relation p{flex-basis:100%;margin:0}
+.app .branches small{font:12px/1.2 system-ui;text-transform:none;letter-spacing:0;margin-top:4px}
+.app .diagram a{overflow-wrap:anywhere}
+.app .inspector,.app .records,.app .issuer{overflow-wrap:anywhere}
+.app .network-tools input[data-lookup]{max-width:280px}
+.app .network-tools select{min-width:0}
+.app .network-tools label{min-width:0}
+@media(max-width:767px){.app .network-tools input[data-lookup]{width:100%;max-width:none}}
+
 </style>
-<header class="site"><a class="brand" href="?"><img src="data:image/jpeg;base64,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" alt="" width="88" height="44"><span>Boys in the real hood</span></a>
+<body class="app <?=e($active)?>">
+<a href="#content" class="skip">Skip to content</a>
+<input type="checkbox" id="rail-toggle" aria-label="Navigation menu">
+<label for="rail-toggle" class="scrim" aria-label="Close navigation"></label>
+<div class="rail">
+<label for="rail-toggle" class="rail-close">Close ×</label>
+<a class="word" href="?">Old Boyz Club</a>
+<div class="tagline">Australian board connections</div>
 <nav aria-label="Main">
 <?php foreach ($tabs as $key=>$label):
-    $query = $key==='cards' ? [] : [$key=>1];
-    if (in_array($key,['network','method'],true)) $query += $scenario;
+    $params = $key==='home'?[]:[($key==='workspace'?'crawler':$key)=>1];
+    if (in_array($key,['network','method'],true)) $params += $scenario;
 ?>
-<a href="?<?=e(http_build_query($query))?>"<?=$key===$active?' aria-current="page"':''?>><?=$label?></a>
+<a href="?<?=e(http_build_query($params))?>"<?=$key===$selected?' aria-current="page"':''?>><?=glyph($key)?><?=$label?></a>
 <?php endforeach ?>
 </nav>
-<?php if (defined('OBC_DIRECTORY')): ?><div class="account"><a href="?host=1"<?=$active==='host'?' aria-current="page"':''?>>Host</a><a href="?installer=1">Updates</a><a href="?pin=manage">Lock</a></div><?php endif ?>
+</div>
+<header class="appbar">
+<label for="rail-toggle" class="menu"><?=glyph('menu')?></label>
+<a href="?" class="compact">Old Boyz Club</a>
+<?php if ($active!=='agents'): ?>
+<form class="finder" role="search" method="get">
+<?=glyph('search')?><input id="find" type="search" name="q" autocomplete="off" aria-label="Search a person, company or ASX code" placeholder="Search a person, company or ASX code" value="<?=e($query)?>">
+<div id="matches" hidden></div>
+</form>
+<details class="scope"><summary><?=glyph('data')?><?=$active==='crawler'?'Collection pilot':'Partial coverage'?> ⌄</summary>
+<div><b>Reviewed reports &amp; dated snapshots</b><p>Board observations and separately sourced relationships. Open a profile to check its dates and evidence. The IOZ pilot is separate.</p><a href="?evidence=1">View coverage →</a></div></details>
+<?php if (defined('OBC_DIRECTORY')): ?><a class="locking" href="?pin=manage"><?=glyph('lock')?> Lock</a><?php endif ?>
+<?php else: ?><span>Agent briefing</span><?php endif ?>
 </header>
+<div id="content" tabindex="-1"></div>
+<?php if ($selected==='workspace'): ?>
+<div class="worktabs"><?php foreach ($workspace as $key=>$label): ?>
+<a href="?<?=$key?>=1" <?=$key===$active?'aria-current="page"':''?>><?=$label?></a>
+<?php endforeach ?></div>
+<?php endif ?>
+<script nonce="<?=e($GLOBALS['uiNonce'])?>">
+(() => {
+  const find = document.querySelector('#find');
+  const results = document.querySelector('#matches');
+  const rail = document.querySelector('#rail-toggle');
+  let trigger, panel;
+  const close = () => {
+    if (!panel) return;
+    panel.classList.remove('open');
+    panel = null;
+    trigger.focus();
+  };
+  // Cancel superseded lookups and never download a directory to filter it locally.
+  const lookup = (input, show, clear) => {
+    let delay, request;
+    const schedule = () => {
+      clearTimeout(delay);
+      request?.abort();
+      clear();
+      const q = input.value.trim();
+      if (!q) return;
+      delay = setTimeout(async () => {
+        const controller = request = new AbortController();
+        const query = new URLSearchParams({suggest: 1, q, kind: input.dataset.lookup || ''});
+        try {
+          const response = await fetch('?' + query, {signal: controller.signal});
+          const data = await response.json();
+          if (!controller.signal.aborted && document.activeElement === input) show(data);
+        } catch { /* The ordinary search form still works offline from suggestions. */ }
+      }, 140);
+    };
+    input.addEventListener('input', schedule);
+    input.addEventListener('focus', schedule);
+  };
+  if (find) lookup(find, data => {
+      results.replaceChildren();
+      for (const group of ['Companies','People']) {
+        const matches = data.filter(([type]) => type === group);
+        if (!matches.length) continue;
+        const title = document.createElement('b');
+        title.textContent = group;
+        results.append(title);
+        for (const [,name,context,href] of matches.slice(0,6)) {
+          const link = document.createElement('a');
+          link.href = href;
+          link.textContent = name + (context ? ' · ' + context : '');
+          results.append(link);
+        }
+      }
+      if (!results.childElementCount) {
+        results.textContent = 'No matching records in this dataset for “' + find.value + '”';
+        const browse = document.createElement('a');
+        browse.href = '?companies=1';
+        browse.textContent = 'Browse companies →';
+        results.append(browse);
+      }
+      results.hidden = false;
+  }, () => results.hidden = true);
+  document.addEventListener('DOMContentLoaded', () => {
+    for (const input of document.querySelectorAll('[data-lookup]')) {
+      lookup(input, data => {
+        for (const [,name,context,,id] of data) {
+          input.list.append(new Option(name + (context ? ' · ' + context : ''), id));
+        }
+      }, () => input.list.replaceChildren());
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      rail.checked = false;
+      close();
+      if (results && !results.hidden) { find.focus(); results.hidden = true; }
+      document.querySelector('.scope')?.removeAttribute('open');
+    }
+    if (panel && e.key === 'Tab') {
+      const links = panel.querySelectorAll('a,button');
+      const first = links[0], last = links[links.length-1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+    if (results && !results.hidden && e.target.closest('.finder') && ['ArrowDown','ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      const links = [find,...results.querySelectorAll('a')];
+      links[(links.indexOf(e.target) + (e.key==='ArrowDown'?1:-1) + links.length) % links.length].focus();
+    }
+  });
+  document.addEventListener('click', async e => {
+    if (results && !e.target.closest('.finder')) results.hidden = true;
+    if (!e.target.closest('.scope')) document.querySelector('.scope')?.removeAttribute('open');
+    const cite = e.target.closest('.citation');
+    if (cite) {
+      e.preventDefault();
+      trigger = cite;
+      panel = document.getElementById(cite.hash.slice(1));
+      panel.classList.add('open');
+      panel.querySelector('a').focus();
+    }
+    if (panel && (e.target.closest('.close-ref') || e.target === panel)) {
+      e.preventDefault();
+      close();
+    }
+    if (e.target.closest('a[href="#weights"]')) document.querySelector('#weights').open = true;
+    if (e.target.matches('[data-copy]')) {
+      const text = e.target.dataset.copy;
+      try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; }
+      catch { window.prompt('Copy citation',text); }
+    }
+  });
+  document.addEventListener('DOMContentLoaded', () => {
+    if (location.hash === '#weights' && document.querySelector('#weights')) document.querySelector('#weights').open = true;
+  });
+})();
+
+</script>
 <?php
 }
 
 function pageEnd(): void {
-    echo '<footer class="colophon">so why all this evil?</footer>';
+    echo '<footer class="colophon">Old Boyz Club &nbsp; / &nbsp; Australian board connections</footer></body>';
 }
 
 function refreshButton(string $token, string $label): void {
@@ -309,18 +663,19 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
     }
     if (is_string($home) && $home !== '' && is_string($csrf)) {
         $on = RemoteRead::configured($home);
-        echo '<form class="sheet" method="post" action="?host=1"><h2>Attendance reader</h2>';
+        echo '<details class="sheet"><summary>Attendance reader</summary><form method="post" action="?host=1">';
         echo '<p>'.($on ? 'A function is configured. It is used only when this server has no pdftotext.' : 'No function is configured.').' Paste the DigitalOcean action address, its API token and the reader secret. The token stays in the private directory.</p>';
         echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
         echo '<p><label class="field">Action address<br><input name="api" required pattern="https://faas-[a-z0-9-]+\\.doserverless\\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}" autocomplete="off"></label></p>';
-        echo '<p><label class="field">API token<br><input name="token" required autocomplete="off"></label></p>';
-        echo '<p><label class="field">Reader secret<br><input name="secret" required pattern="[A-Za-z0-9]{16,80}" autocomplete="off"></label></p>';
+        echo '<p><label class="field">API token<br><input type="password" name="token" required autocomplete="off"></label></p>';
+        echo '<p><label class="field">Reader secret<br><input type="password" name="secret" required pattern="[A-Za-z0-9]{16,80}" autocomplete="off"></label></p>';
         echo '<p><button name="save_reader" value="1">Save reader</button></p></form>';
         if ($on) {
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button class="danger" name="clear_reader" value="1">Remove reader</button></form>';
         }
+        echo '</details>';
         $space = ReportStore::status($home);
-        echo '<form class="sheet" method="post" action="?host=1"><h2>Report storage</h2>';
+        echo '<details class="sheet"><summary>Report storage</summary><form method="post" action="?host=1">';
         if ($space) {
             echo '<p><b>Saved.</b> Bucket '.htmlspecialchars($space['bucket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').', region '.htmlspecialchars($space['region'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').', access key '.htmlspecialchars($space['key'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'. The secret stays in the private directory and is not shown again.</p>';
             echo '<p>To replace it, enter the new access key and secret below, then Save storage. To remove it from this website, use Delete storage settings. Files already in the Space are not deleted.</p>';
@@ -330,15 +685,16 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
         echo '<p><label class="field">Bucket<br><input name="bucket" required pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" autocomplete="off" value="'.htmlspecialchars($space['bucket'] ?? 'sjhd8w82', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
         echo '<p><label class="field">Region<br><input name="region" required pattern="atl1|ams3|blr1|fra1|lon1|nyc3|sfo2|sfo3|sgp1|syd1|tor1" autocomplete="off" value="'.htmlspecialchars($space['region'] ?? 'syd1', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
-        echo '<p><label class="field">Access key<br><input name="access_key" required pattern="DO[A-Z0-9]{18}" autocomplete="off" value="'.htmlspecialchars($space['key'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
-        echo '<p><label class="field">Secret<br><input name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" autocomplete="off" placeholder="Not shown. Paste a new secret to replace it."></label></p>';
+        echo '<p><label class="field">Access key<br><input type="password" name="access_key" required pattern="DO[A-Z0-9]{18}" autocomplete="off" value="'.htmlspecialchars($space['key'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
+        echo '<p><label class="field">Secret<br><input type="password" name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" autocomplete="off" placeholder="Not shown. Paste a new secret to replace it."></label></p>';
         echo '<p><button name="save_space" value="1">Save storage</button></p></form>';
         if ($space) {
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button class="danger" name="clear_space" value="1">Delete storage settings</button></form>';
         }
+        echo '</details>';
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        echo '<section class="sheet"><h2>Agent access</h2>';
+        echo '<details class="sheet"><summary>Agent access</summary>';
         echo '<p>Open the door, then send an agent to the <a href="?agents=1">Agents</a> page. That page tells the agent how to sign up. Each agent gets its own token, which is shown to the agent once and is not stored here in plain text. Turn the door off to stop every agent. A note is flagged “added by agent” and does not change the crawler row.</p>';
         if ($agent === null) {
             echo '<p>The door is closed. No agent can sign up.</p>';
@@ -356,9 +712,9 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             }
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button class="danger" name="clear_agent" value="1">Remove agent access</button></form>';
         }
-        echo '</section>';
+        echo '</details>';
         $notes = AgentGate::pending(AgentGate::open($home));
-        echo '<section class="sheet"><h2>Waiting for a person</h2>';
+        echo '<section class="sheet" id="waiting"><h2>Waiting for a person</h2><p>Read the cited source before marking a note checked. Checking leaves crawler rows unchanged.</p>';
         if ($notes === []) {
             echo '<p>No unchecked agent notes.</p>';
         }
@@ -385,7 +741,7 @@ function hostReportText(?string $home): string {
         $lines[] = $line;
     };
 
-    $add('Boys in the real hood host report');
+    $add('Old Boyz Club host report');
     $add('generated: '.gmdate('c'));
     $add('');
 
@@ -535,7 +891,7 @@ function hostReportText(?string $home): string {
     $sqlite = hostSqlite();
     $add('  pdo_sqlite_memory: '.$sqlite);
     if (!str_starts_with($sqlite, 'ok')) {
-        $warn[] = 'PDO SQLite could not open a memory database. The crawler needs it.';
+        $bad[] = 'The research directory requires PDO SQLite with SQLite 3.33 or newer.';
     }
     $curl = function_exists('curl_version') ? curl_version() : false;
     if (is_array($curl)) {
@@ -634,8 +990,8 @@ function hostSqlite(): string {
     }
     try {
         $db = new PDO('sqlite::memory:');
-        $value = $db->query('SELECT 1')?->fetchColumn();
-        return (string) $value === '1' ? 'ok' : 'FAIL query';
+        $version=$db->query('SELECT sqlite_version()')->fetchColumn();
+        return version_compare($version,'3.33.0','>=') ? 'ok '.$version : 'FAIL requires SQLite 3.33 or newer';
     } catch (Throwable $error) {
         return 'FAIL '.$error->getMessage();
     }
@@ -1482,7 +1838,8 @@ final class Pilot {
                 throw new RuntimeException('PDF already retrieved for another company or year. Check the source.');
             }
             $reader=$this->remoteCaller();
-            if ($stage==='extract' && !pdfReader()) {
+            // An explicitly injected reader takes precedence, including on development hosts with Poppler.
+            if ($stage==='extract' && ($this->remote!==null || !pdfReader())) {
                 if (!$reader) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
                 $pending=is_string($job['remote'] ?? null) && preg_match('/^[0-9a-f]{32}$/D',$job['remote']) ? $job['remote'] : null;
                 $answer=$reader($pending,$url);
@@ -1772,14 +2129,14 @@ final class AgentGate {
         $open=$door!==null && $door['enabled'];
         $h=static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $mcp=$h($entry).'?mcp=1';
-        $html='<h1>Agents</h1>';
+        $html='<h1>Contributors and their work</h1>';
         $html.='<p class="lede">This page is the whole brief. Read it, then start. Do not open the other pages and do not ask for the PIN.</p>';
         $html.='<section class="sheet"><p class="kicker">Door</p><p><b>'.($open?'The door is open.':'The door is closed.').'</b> ';
         $html.=$open
             ? 'Sign up once, keep the token, and file notes for company-years that are still missing.'
             : 'Stop. The operator has not opened agent access. Do not invent a token and do not retry.';
         $html.='</p></section>';
-        $html.='<section class="sheet"><h2>The job</h2><p>Boys in the real hood is collecting the annual reports of large ASX companies. A person runs the slow collector. You do not download from the ASX. You look at the gaps and, when you already have a real report link, you leave a note for a person to check. The note is marked “added by agent”. It does not change the collector’s row.</p></section>';
+        $html.='<section class="sheet"><h2>The job</h2><p>Old Boyz Club is collecting the annual reports of large ASX companies. A person runs the slow collector. You do not download from the ASX. You look at the gaps and, when you already have a real report link, you leave a note for a person to check. The note is marked “added by agent”. It does not change the collector’s row.</p></section>';
         $html.='<section class="sheet"><h2>Start</h2><ol class="steps">';
         $html.='<li>Send one POST to <code>'.$mcp.'</code> with <code>Content-Type: application/json</code>. Do not send an Authorization header.</li>';
         $html.='<li>Use JSON-RPC 2.0. The first call is <code>signup</code>. Pick a nickname, name the model you are, and write the backstory.</li>';
@@ -1790,17 +2147,20 @@ final class AgentGate {
         $html.='<div class="pair"><section class="sheet"><h2>Nickname</h2><p>Use an old bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. It needs a space, no digits, and it cannot be a model name. A name already on the board cannot be reused. Add a kind detail instead, such as Ned Kelly girlfriend or Ned Kelly wifes password. Do not insult the person.</p></section>';
         $html.='<section class="sheet"><h2>Backstory</h2><p>One paragraph, 120 to 600 characters, with a full stop. Write it like a proud CEO LinkedIn page. The joke is that the fine words are about fees, wages or savings taken from ordinary working people. Do not describe violence. This passes:</p>';
         $html.='<p>I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time.</p></section></div>';
-        $html.='<h2>Who has worked</h2>';
+        $html.='<h2>Contributors</h2>';
         $rows=self::roster($home);
         if ($rows===[]) $html.='<p>No agent has signed up.</p>';
         else {
-            $html.='<table class="board"><thead><tr><th>Nickname</th><th>Model</th><th>Notes filed</th><th>Checked</th><th>Waiting</th><th>Calls</th><th>Last seen</th></tr></thead><tbody>';
+            $html.='<div class="tiles">';
             foreach ($rows as $row) {
                 $seen=$row['seen']>0?gmdate('j M Y H:i', $row['seen']).' UTC':'not yet';
-                $html.='<tr><td>'.$h($row['nickname']).'</td><td>'.$h($row['model']).'</td><td>'.(int)$row['filed'].'</td><td>'.(int)$row['checked'].'</td><td>'.(int)$row['waiting'].'</td><td>'.(int)$row['calls'].'</td><td>'.$h($seen).'</td></tr>';
-                if ($row['backstory']!=='') $html.='<tr><td colspan="7">'.$h($row['backstory']).'</td></tr>';
+                $html.='<section class="panel"><h2>'.$h($row['nickname']).'</h2><p>'.$h($row['model']).'</p>';
+                $html.='<p>'.(int)$row['filed'].' filed · '.(int)$row['checked'].' checked · '.(int)$row['waiting'].' waiting</p>';
+                $html.='<small>'.(int)$row['calls'].' calls · Last seen '.$h($seen).'</small>';
+                if ($row['backstory']!=='') $html.='<details><summary>Backstory</summary><p>'.$h($row['backstory']).'</p></details>';
+                $html.='</section>';
             }
-            $html.='</tbody></table>';
+            $html.='</div>';
         }
         return $html;
     }
@@ -2128,6 +2488,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
     $state=$db?->state() ?? 'idle';
     $until=$db ? (int)$db->sql('SELECT pause_until FROM run')->fetchColumn() : 0;
     $years=array_keys(PilotSource::DATES);
+    $target=count($years)*10;
     $matrix=$rankings=$issuers=$missing=[];
     $found=$gaps=$listed=0;
     $next=null;
@@ -2216,22 +2577,23 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php pageNav('crawler'); ?>
 <main id="coverage">
 <div class="crawl-top"><div><h1>Board coverage</h1>
-<p>ASX pilot · Top 10 year-end IOZ equity holdings · 2010–2025</p></div>
+<p>ASX pilot · Top 10 year-end IOZ equity holdings · <?=min($years)?>–<?=max($years)?></p></div>
 <?php if ($db): ?>
 <form method="post" class="c-action"><a href="?crawler=1&amp;export=1">Export JSON</a><input type="hidden" name="csrf" value="<?=e($csrf)?>">
-<?php if ($until>time()): ?><span>On hold</span><?php elseif ($running): ?><button name="task" value="pause">Pause</button>
+<?php if ($until>time()): ?><span>On hold</span><?php elseif ($running): ?><button name="task" value="pause">Pause after current transfer</button>
 <?php else: ?>
 <?php if ($gaps): ?><button class="secondary" name="task" value="retry">Retry gaps</button><?php endif ?>
 <?php if ($state!=='finished'): ?><button name="task" value="start"><?=$state==='idle'?'Start collection':'Resume'?></button><?php endif ?>
 <?php endif ?></form>
 <?php endif ?></div>
+<p class="callout">Fund holdings are a size proxy. These provisional results stay separate from the research directory. Export JSON includes the entire run and failure history, even with Gaps only selected.</p>
 <div class="c-stats">
-<?php foreach (['Ranked slots'=>$listed,'Tables found'=>$found,'Missing evidence'=>$gaps,'Awaiting work'=>30-$found-$gaps] as $label=>$number): ?>
-<div class="c-stat"><b><?=$number?><?=$label==='Ranked slots'?'<em> / 30</em>':''?></b><?=$label?></div>
+<?php foreach (['Ranked slots'=>$listed,'Tables found'=>$found,'Missing evidence'=>$gaps,'Awaiting work'=>$target-$found-$gaps] as $label=>$number): ?>
+<div class="c-stat"><b><?=$number?><?=$label==='Ranked slots'?'<em> / '.$target.'</em>':''?></b><?=$label?></div>
 <?php endforeach ?>
-<div class="c-job" role="status"><strong><?=e($state)?> · <?=$found+$gaps?> of 30 resolved or flagged</strong>
+<div class="c-job" role="status"><strong><?=e($state)?> · <?=$found+$gaps?> of <?=$target?> resolved or flagged</strong>
 <span id="task"><?=e($state==='idle'?'Ready to discover companies':($state==='finished'?($gaps?'Review open gaps':'All tables located'):($activity ?: 'Checking queue')))?></span>
-<progress max="30" value="<?=$found+$gaps?>" aria-label="Company-years checked"></progress></div>
+<progress max="<?=$target?>" value="<?=$found+$gaps?>" aria-label="Company-years checked"></progress></div>
 </div>
 <?php if (!$db): ?><p class="c-warning"><?=$home?'Enable PHP pdo_sqlite to store crawl results.':'Use the signed-in loader to start collection.'?></p><?php endif ?>
 <?php if ($db && !pdfReader()): ?><p class="c-warning"><?=RemoteRead::configured($home) ? 'This server has no Poppler pdftotext. The configured function reads one approved annual report at a time and returns the attendance pages. A page that does not match stays a gap.' : 'PDF links can still be collected. Reading names out of a new annual report needs Poppler pdftotext, which this host does not have. The link is kept and the step is recorded as a gap.'?></p><?php endif ?>
@@ -2243,7 +2605,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <div class="c-layout" id="matrix"><section class="c-panel">
 <div class="c-flex"><h2>Company years</h2><div class="c-tabs"><a href="?crawler=1" aria-current="<?=$onlyGaps?'false':'true'?>">All</a><a href="?crawler=1&amp;gaps=1" aria-current="<?=$onlyGaps?'true':'false'?>">Gaps only</a></div></div>
 <div class="c-key"><span class="ok">Names found</span><span class="gap">Gap</span><span>Pending</span> <b>—</b> Outside top 10</div>
-<table class="matrix"><thead><tr><th>Company</th><?php foreach ($years as $y): ?><th><?=$y?></th><?php endforeach ?></tr></thead>
+<div class="matrix-wrap" tabindex="0" role="region" aria-label="Company years"><table class="matrix"><thead><tr><th>Company</th><?php foreach ($years as $y): ?><th><?=$y?></th><?php endforeach ?></tr></thead>
 <tbody>
 <?php foreach ($visible as $code=>$name): ?>
 <tr<?=$selected===$code?' data-selected':''?>><th scope="row"><a href="<?=$link($code,0)?>"><?=e($code)?><small title="<?=e($name)?>"><?=e($name)?></small></a></th>
@@ -2256,7 +2618,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php endif ?></td>
 <?php endforeach ?></tr>
 <?php endforeach ?>
-</tbody></table>
+</tbody></table></div>
 <?php if (!$visible): ?><p class="c-note"><?=$onlyGaps?'No company-specific gaps recorded. Unresolved years appear above.':'The crawler starts with dated holdings, then looks for each issuer’s annual report. Each company will appear here as its ranking is confirmed.'?></p><?php endif ?>
 <p class="c-muted">Select a year to see its source and evidence. # is the fund holding rank. Unknown means the year has no verified list.</p>
 </section>
@@ -2355,6 +2717,966 @@ if ($openYears && $current['status']!=='gap'): ?>
 <?php pageEnd(); ?>
 </html>
 <?php
+}
+
+// src/store.php
+
+/** The private catalogue combines the small release snapshot with streamed imports. */
+final class ResearchStore {
+    private PDO $db;
+    private array $writes=[];
+
+    public function __construct(string $home, array $snapshot, array $boards) {
+        if (!extension_loaded('pdo_sqlite')) throw new RuntimeException('Enable PHP PDO SQLite for the research directory.');
+        if (!is_dir($home) && !mkdir($home,0700,true) && !is_dir($home)) throw new RuntimeException('Research directory unavailable');
+        $file=$home.'/research.sqlite';
+        if (is_link($file)) throw new RuntimeException('Refusing linked database');
+        $this->db=new PDO('sqlite:'.$file,null,null,[
+            PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
+        ]);
+        if (version_compare($this->value('SELECT sqlite_version()'),'3.33.0','<')) {
+            throw new RuntimeException('The research directory requires SQLite 3.33 or newer.');
+        }
+        $this->exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=15000; PRAGMA temp_store=FILE');
+        if (!$this->value('PRAGMA user_version')) {
+            chmod($file,0600);
+            $this->create($home);
+        }
+        // Version the derived index independently from the durable tables.
+        $seed=hash('sha256',json_encode([2,$snapshot,$boards],JSON_THROW_ON_ERROR));
+        if ($this->value('SELECT seed FROM state')!==$seed) {
+            $this->transaction(function () use ($seed,$snapshot,$boards) {
+                if ($this->value('SELECT seed FROM state')===$seed) return;
+                $this->exec("DELETE FROM seat WHERE seeded=1; UPDATE entity SET seeded=0 WHERE seeded=1");
+                $this->seed($snapshot,$boards);
+                // Retain an old release identity if a private observation still references it.
+                $this->exec("DELETE FROM entity WHERE seeded=0 AND private=0
+                    AND NOT EXISTS (SELECT 1 FROM seat WHERE person=entity.id AND entity.kind='person')
+                    AND NOT EXISTS (SELECT 1 FROM seat WHERE company=entity.id AND entity.kind='company')
+                    AND NOT EXISTS (SELECT 1 FROM relation WHERE src_kind=entity.kind AND src=entity.id)
+                    AND NOT EXISTS (SELECT 1 FROM relation WHERE dst_kind=entity.kind AND dst=entity.id)");
+                $this->run('UPDATE state SET seed=?',[$seed]);
+                $this->rebuild();
+            });
+        }
+    }
+
+    public function exec(string $sql): void { $this->db->exec($sql); }
+    public function run(string $sql,array $args=[]): PDOStatement {
+        $stmt=$this->db->prepare($sql);
+        $stmt->execute($args);
+        return $stmt;
+    }
+    public function value(string $sql,array $args=[]): mixed { return $this->run($sql,$args)->fetchColumn(); }
+    public function row(string $sql,array $args=[]): ?array { return $this->run($sql,$args)->fetch() ?: null; }
+    public function rows(string $sql,array $args=[]): array { return $this->run($sql,$args)->fetchAll(); }
+
+    private function transaction(callable $work): void {
+        $this->exec('BEGIN IMMEDIATE');
+        try {
+            $work();
+            $this->exec('COMMIT');
+        } catch (Throwable $e) {
+            $this->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    private function create(string $home): void {
+        $this->transaction(function () use ($home) {
+            if ($this->value('PRAGMA user_version')) return;
+            $this->exec(<<<'SQL'
+CREATE TABLE state(seed TEXT, revision INTEGER NOT NULL);
+INSERT INTO state VALUES('',0);
+CREATE TABLE entity(
+    kind TEXT NOT NULL CHECK(kind IN ('company','person')), id TEXT NOT NULL, name TEXT NOT NULL,
+    ticker TEXT NOT NULL, sector TEXT NOT NULL, search TEXT NOT NULL,
+    seeded INTEGER NOT NULL, private INTEGER NOT NULL, PRIMARY KEY(kind,id)
+);
+CREATE INDEX entity_name ON entity(kind,name COLLATE NOCASE,id);
+CREATE INDEX entity_sector ON entity(kind,sector);
+CREATE TABLE seat(
+    sid INTEGER PRIMARY KEY, person TEXT NOT NULL, company TEXT NOT NULL,
+    person_kind TEXT GENERATED ALWAYS AS ('person'), company_kind TEXT GENERATED ALWAYS AS ('company'),
+    roster TEXT NOT NULL, role TEXT NOT NULL, appointed TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL,
+    source TEXT NOT NULL, note TEXT NOT NULL, evidence TEXT NOT NULL, document TEXT NOT NULL,
+    ceo TEXT NOT NULL, transition INTEGER, ages TEXT NOT NULL, seeded INTEGER NOT NULL,
+    appointment TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE,
+    FOREIGN KEY(person_kind,person) REFERENCES entity(kind,id),
+    FOREIGN KEY(company_kind,company) REFERENCES entity(kind,id)
+);
+CREATE INDEX career ON seat(person,company,roster);
+CREATE INDEX by_person ON seat(person,sid);
+CREATE INDEX by_company ON seat(company,last DESC,sid);
+CREATE INDEX roster ON seat(company,roster,person);
+CREATE INDEX observed ON seat(last,company);
+CREATE INDEX by_role ON seat(role,person);
+CREATE INDEX by_appointment ON seat(appointment);
+CREATE TABLE relation(
+    rid INTEGER PRIMARY KEY, src_kind TEXT NOT NULL, src TEXT NOT NULL, label TEXT NOT NULL,
+    dst_kind TEXT NOT NULL, dst TEXT NOT NULL, observed TEXT NOT NULL, source TEXT NOT NULL,
+    note TEXT NOT NULL, UNIQUE(src_kind,src,label,dst_kind,dst,observed,source,note),
+    FOREIGN KEY(src_kind,src) REFERENCES entity(kind,id),
+    FOREIGN KEY(dst_kind,dst) REFERENCES entity(kind,id)
+);
+CREATE INDEX outgoing ON relation(src_kind,src,rid);
+CREATE INDEX incoming ON relation(dst_kind,dst,rid);
+CREATE TABLE term(person TEXT, company TEXT, start INTEGER, finish INTEGER, years INTEGER, bonus INTEGER,
+    PRIMARY KEY(person,company,start)) WITHOUT ROWID;
+CREATE TABLE promotion(person TEXT, company TEXT, sid INTEGER, year INTEGER, PRIMARY KEY(person,company)) WITHOUT ROWID;
+CREATE TABLE member(person TEXT PRIMARY KEY, cohort INTEGER);
+CREATE INDEX cohort_members ON member(cohort);
+CREATE TABLE cohort(id INTEGER PRIMARY KEY, size INTEGER);
+CREATE TABLE tie(a INTEGER,b INTEGER,shared INTEGER,PRIMARY KEY(a,b)) WITHOUT ROWID;
+CREATE TABLE review(appointment TEXT PRIMARY KEY, gender TEXT NOT NULL, source TEXT NOT NULL, recorded INTEGER NOT NULL);
+CREATE VIEW appointments AS
+  SELECT s.appointment,s.person id,s.company code,s.appointed date,
+    CASE WHEN s.appointed<>'' THEN s.first END year,coalesce(r.gender,'unknown') gender,coalesce(r.source,'') source
+  FROM seat s LEFT JOIN review r USING(appointment) GROUP BY s.appointment;
+PRAGMA user_version=1;
+SQL);
+            // Migrate the original private reviews only once. Leave the JSON file untouched.
+            if (defined('OBC_DIRECTORY') && is_file($home.'/appointment-reviews.json')) {
+                foreach (ObcInstaller::readJson($home.'/appointment-reviews.json') as $key=>$r) {
+                    $this->run('INSERT INTO review VALUES (?,?,?,?)',[$key,$r['gender'],$r['source'],$r['recorded']]);
+                }
+            }
+        });
+    }
+
+    private function write(string $sql,array $args): int {
+        $stmt=$this->writes[$sql] ??= $this->db->prepare($sql);
+        $stmt->execute($args);
+        return $stmt->rowCount();
+    }
+
+    private function entity(string $kind,string $id,string $name,string $ticker,string $sector,bool $seed): int {
+        $args=[$kind,$id,$name,$ticker,$sector,mb_strtolower($name.' '.$ticker.' '.$id),(int)$seed,(int)!$seed];
+        $changed=$this->write('INSERT INTO entity VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(kind,id) DO NOTHING',$args);
+        if (!$changed) {
+            $current=$this->row('SELECT * FROM entity WHERE kind=? AND id=?',[$kind,$id]);
+            if ($current['name']!==$name || $current['ticker']!==$ticker || $current['sector']!==$sector) {
+                if (!$seed || $current['private'] || $current['seeded']) throw new InvalidArgumentException("Conflicting $kind ID $id");
+                $this->run('UPDATE entity SET name=?,ticker=?,sector=?,search=? WHERE kind=? AND id=?',
+                    [$name,$ticker,$sector,$args[5],$kind,$id]);
+            }
+            if ($seed && !$current['seeded']) $this->run('UPDATE entity SET seeded=1 WHERE kind=? AND id=?',[$kind,$id]);
+        }
+        return $changed;
+    }
+
+    private function seat(array $r,bool $seed): int {
+        $person=self::id($r,'person_id');
+        $company=self::id($r,'company_id');
+        $last=$r['year']??null;
+        if (!is_int($last) || $last<1800 || $last>2200) throw new InvalidArgumentException('Expected observation year 1800–2200');
+        $appointed=self::field($r,'appointed','');
+        $first=$appointed===''?$last:self::year($appointed);
+        if ($first>$last) throw new InvalidArgumentException('Appointment after observation');
+        $ceo=self::field($r,'ceo_appointed','');
+        if (!$seed && $ceo!=='' && !laterCeoStart($appointed,$ceo,$last)) {
+            throw new InvalidArgumentException('CEO transition needs a confirmed earlier appointment and a dated CEO start');
+        }
+        $transition=$ceo!=='' && laterCeoStart($appointed,$ceo,$last) ? (int)substr($ceo,-4) : null;
+        $roster=self::field($r,'roster_label',$last.' annual report');
+        if (!preg_match('/^'.$last.'\b/',$roster)) throw new InvalidArgumentException('Roster must start with the observation year');
+        $type=self::field($r,'evidence','report');
+        if ($type==='snapshot' && !isset($r['roster_label'])) throw new InvalidArgumentException('Snapshots require a dated roster_label');
+        if (!in_array($type,['snapshot','report'],true)) throw new InvalidArgumentException('Unknown evidence type');
+        $args=[$person,$company,$roster,self::field($r,'role'),$appointed,$first,$last,self::source($r),
+            self::field($r,'detail',''),$type,self::field($r,'document',''),$ceo,$transition,
+            json_encode($r['age_observations']??[],JSON_THROW_ON_ERROR)];
+        $key=hash('sha256',json_encode([$person,$company,$appointed],JSON_THROW_ON_ERROR));
+        return $this->write('INSERT INTO seat(person,company,roster,role,appointed,first,last,source,note,evidence,document,
+            ceo,transition,ages,seeded,appointment,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(fingerprint) DO NOTHING',[...$args,(int)$seed,$key,hash('sha256',json_encode($args,JSON_THROW_ON_ERROR))]);
+    }
+
+    private static function year(string $value): int {
+        foreach (['Y','F Y','j F Y','Y-m','Y-m-d'] as $format) {
+            $date=DateTimeImmutable::createFromFormat('!'.$format,$value);
+            if ($date && $date->format($format)===$value && $date->format('Y')>=1800) return (int)$date->format('Y');
+        }
+        throw new InvalidArgumentException('Invalid appointment date');
+    }
+
+    private static function field(array $r,string $name,?string $default=null): string {
+        $v=$r[$name]??$default;
+        if (!is_string($v) || ($default===null && trim($v)==='') || str_contains($v,"\0")) {
+            throw new InvalidArgumentException("Invalid $name");
+        }
+        return trim($v);
+    }
+    private static function id(array $r,string $name): string {
+        $v=self::field($r,$name);
+        if (!preg_match('/^[a-zA-Z0-9_.~-]+$/D',$v)) throw new InvalidArgumentException("Invalid $name");
+        return $v;
+    }
+    private static function source(array $r): string {
+        $url=self::field($r,'source');
+        if (parse_url($url,PHP_URL_SCHEME)!=='https' || !filter_var($url,FILTER_VALIDATE_URL) || parse_url($url,PHP_URL_USER)!==null) {
+            throw new InvalidArgumentException('Expected an HTTPS source');
+        }
+        return $url;
+    }
+
+    private function seed(array $snapshot,array $boards): void {
+        // Defaults describe the bundled sample only. Unknown issuers require no code change.
+        $metadata=['BHP'=>['BHP','Materials'],'CBA'=>['CBA','Financials'],'WOW'=>['WOW','Consumer staples'],
+            'MBL'=>['','Financials'],'MGL'=>['MQG','Financials'],'BSL'=>['BSL','Materials'],'CPU'=>['CPU','Industrials']];
+        foreach ($snapshot as $r) {
+            if (isset($r['board']) || !preg_match('~director|chair~i',$r['role'])) continue;
+            $code=$r['company_id'];
+            [$ticker,$sector]=$metadata[$code]??['',''];
+            $this->entity('company',$code,$r['company'],$r['asx_code']??$ticker,$r['sector']??$sector,true);
+            $this->entity('person',$r['person_id'],$r['name'],'','',true);
+            if ($code==='MGL' && $r['year']===2024) $r['document']='Macquarie Bank annual report 2024';
+            $this->seat($r,true);
+        }
+        foreach ($boards as $code=>$board) {
+            $name=['BSL'=>'BlueScope Steel','CPU'=>'Computershare'][$code]??$board['company'];
+            $this->entity('company',(string)$code,$name,(string)$code,$metadata[$code][1]??'',true);
+            foreach ($board['directors'] as $director=>$role) {
+                $id=hash('sha256',$code."\0".$director);
+                $this->entity('person',$id,$director,'','',true);
+                $this->seat(['company_id'=>(string)$code,'person_id'=>$id,'role'=>$role,'year'=>(int)substr($board['checked'],0,4),
+                    'roster_label'=>substr($board['checked'],0,10),'source'=>BOARDS[$code]??$board['source'],'evidence'=>'snapshot'],true);
+            }
+        }
+    }
+
+    /** One transaction per stream. No whole-file decode and no network fetches. */
+    public function ingest($input): int {
+        $count=0;
+        $this->transaction(function () use ($input,&$count) {
+            $line=0;
+            $memberships=0;
+            while (($raw=fgets($input))!==false) {
+                ++$line;
+                if (trim($raw)==='') continue;
+                try {
+                    $r=json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+                    if (!is_array($r)) throw new InvalidArgumentException('Expected an object');
+                    $type=self::field($r,'type');
+                    if ($type==='company' || $type==='person') {
+                        $count+=$this->entity($type,self::id($r,'id'),self::field($r,'name'),
+                            $type==='company'?self::field($r,'ticker',''):'',$type==='company'?self::field($r,'sector',''):'',false);
+                    } elseif ($type==='membership') {
+                        if (isset($r['age_observations'])) throw new InvalidArgumentException('Age evidence is only supported in reviewed releases');
+                        $memberships+=$this->seat($r,false);
+                    } elseif ($type==='relationship') {
+                        $from=self::id($r,'from_id'); $to=self::id($r,'to_id');
+                        $src=self::field($r,'from_kind'); $dst=self::field($r,'to_kind');
+                        if ($src===$dst && $from===$to) throw new InvalidArgumentException('Self relationship');
+                        $observed=self::field($r,'observed');
+                        self::year($observed);
+                        $count+=$this->write('INSERT INTO relation(src_kind,src,label,dst_kind,dst,observed,source,note)
+                            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',
+                            [$src,$from,self::field($r,'label'),$dst,$to,$observed,self::source($r),self::field($r,'detail','')]);
+                    } else throw new InvalidArgumentException('Unknown record type');
+                } catch (Throwable $e) {
+                    throw new InvalidArgumentException("Line $line: ".$e->getMessage(),0,$e);
+                }
+            }
+            if (!feof($input)) throw new RuntimeException('Input stopped unexpectedly');
+            $count+=$memberships;
+            if ($memberships) $this->rebuild();
+            elseif ($count) $this->exec('UPDATE state SET revision=revision+1');
+        });
+        return $count;
+    }
+
+    private function rebuild(): void {
+        ResearchRank::index($this);
+        $this->exec('UPDATE state SET revision=revision+1');
+    }
+}
+
+// src/rank.php
+
+/**
+ * People on exactly the same set of rosters share a neighbourhood, but not
+ * necessarily service points. Store edges between these groups. A board of n
+ * otherwise independent members needs one group edge instead of n(n-1) pairs.
+ */
+final class ResearchRank {
+    public static function index(ResearchStore $db): void {
+        $db->exec(<<<'SQL'
+DELETE FROM term;
+DELETE FROM promotion;
+DELETE FROM tie;
+DELETE FROM cohort;
+DELETE FROM member;
+-- Union overlapping or consecutive years before applying the capped tenure bonus.
+WITH ordered AS (
+  SELECT person,company,first,last,sid,
+    max(last) OVER (PARTITION BY person,company ORDER BY first,last,sid ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) prev
+  FROM seat
+), groups AS (
+  SELECT *,sum(CASE WHEN prev+1>=first THEN 0 ELSE 1 END)
+    OVER (PARTITION BY person,company ORDER BY first,last,sid) stint FROM ordered
+), spans AS (
+  SELECT person,company,min(first) start,max(last) finish,max(last)-min(first)+1 n
+  FROM groups GROUP BY person,company,stint
+)
+INSERT INTO term SELECT person,company,start,finish,n,min(n,10)*(min(n,10)-1)/2+9*max(0,n-10) FROM spans;
+
+INSERT INTO promotion SELECT person,company,sid,transition FROM (
+  SELECT *,row_number() OVER (PARTITION BY person,company ORDER BY transition,sid) seq
+  FROM seat WHERE transition IS NOT NULL
+) WHERE seq=1;
+
+-- A roster number is local to this index build. Sort before concatenating so
+-- repeated citations and input order cannot split identical membership sets.
+CREATE TEMP TABLE attendance AS
+  SELECT DISTINCT person,company,min(sid) OVER (PARTITION BY company,roster) roster_id FROM seat;
+CREATE INDEX attendance_person ON attendance(person,roster_id);
+INSERT INTO member
+  SELECT person,dense_rank() OVER (ORDER BY signature) FROM (
+    SELECT person,group_concat(roster_id) signature
+    FROM (SELECT person,roster_id FROM attendance ORDER BY person,roster_id) GROUP BY person
+  );
+INSERT INTO cohort SELECT cohort,count(*) FROM member GROUP BY cohort;
+CREATE TEMP TABLE groups_present AS
+  SELECT DISTINCT roster_id,company,cohort FROM attendance JOIN member USING(person);
+CREATE INDEX present_roster ON groups_present(roster_id,cohort);
+INSERT INTO tie
+  SELECT a.cohort,b.cohort,count(DISTINCT a.company)
+  FROM groups_present a JOIN groups_present b USING(roster_id)
+  JOIN cohort c ON c.id=a.cohort
+  WHERE a.cohort<>b.cohort OR c.size>1
+  GROUP BY a.cohort,b.cohort;
+DROP TABLE groups_present;
+DROP TABLE attendance;
+SQL);
+        self::calculate($db,boardWeights([],[]));
+        $db->exec('DROP TABLE IF EXISTS baseline;
+            CREATE TABLE baseline AS SELECT * FROM computed;
+            CREATE UNIQUE INDEX ranked_person ON baseline(person);
+            CREATE INDEX ranked_cohort ON baseline(cohort);
+            CREATE INDEX ranked_place ON baseline(place,person);
+            DROP TABLE computed');
+    }
+
+    public static function select(ResearchStore $db,array $weights,bool $custom): void {
+        if ($custom) self::calculate($db,$weights);
+        $db->exec('CREATE TEMP VIEW scores AS SELECT * FROM '.($custom?'computed':'baseline'));
+    }
+
+    private static function calculate(ResearchStore $db,array $w): void {
+        $db->exec('CREATE TEMP TABLE multiplier(company TEXT PRIMARY KEY, factor REAL)');
+        foreach ($w['w'] as $code=>$factor) {
+            if ($factor!=1) $db->run('INSERT INTO multiplier VALUES (?,?)',[$code,$factor]);
+        }
+        $db->run('CREATE TEMP TABLE strength AS SELECT a,b,1.0+(shared-1)*?/100.0 weight FROM tie',[$w['repeat']]);
+        $db->exec('CREATE UNIQUE INDEX by_target ON strength(b,a);
+            CREATE TEMP TABLE pool(id INTEGER PRIMARY KEY, degree REAL, self REAL, sent REAL, received REAL);
+            INSERT INTO pool SELECT c.id,coalesce(sum(s.weight*(d.size-(s.a=s.b))),0),
+              coalesce(max(CASE WHEN s.a=s.b THEN s.weight END),0),0,0
+            FROM cohort c LEFT JOIN strength s ON s.a=c.id LEFT JOIN cohort d ON s.b=d.id GROUP BY c.id;
+            CREATE TEMP TABLE computed(person TEXT PRIMARY KEY,cohort INTEGER,points REAL,prior REAL,
+                mass REAL,previous REAL,degree REAL,score REAL,place INTEGER,service REAL,network REAL,iterations INTEGER);
+            CREATE INDEX computed_cohort ON computed(cohort)');
+        $db->run('INSERT INTO computed(person,cohort,points,degree)
+            SELECT t.person,m.cohort,sum(coalesce(w.factor,1.0)*(t.years+t.bonus*?/100.0+
+                CASE WHEN p.year BETWEEN t.start AND t.finish THEN ?/100.0 ELSE 0 END)),pool.degree
+            FROM term t JOIN member m USING(person) JOIN pool ON pool.id=m.cohort
+            LEFT JOIN multiplier w ON w.company=t.company
+            LEFT JOIN promotion p ON p.person=t.person AND p.company=t.company GROUP BY t.person',
+            [$w['tenure'],$w['ceo']]);
+        $db->exec('UPDATE computed SET prior=points/(SELECT sum(points) FROM computed);
+            UPDATE computed SET mass=prior');
+        $d=$w['flow']/100;
+        for ($i=1;$i<=200;$i++) {
+            $restart=1-$d+$d*(float)$db->value('SELECT sum(mass) FROM computed WHERE degree=0');
+            // All members send the same fraction per unit of mass. Subtract
+            // the recipient's own contribution inside its group (no self-link).
+            $db->exec('UPDATE pool SET sent=coalesce((SELECT sum(mass) FROM computed WHERE cohort=pool.id)/degree,0);
+                UPDATE pool SET received=coalesce((SELECT sum(s.weight*f.sent) FROM strength s
+                    JOIN pool f ON f.id=s.a WHERE s.b=pool.id),0)');
+            $db->run('UPDATE computed SET previous=mass,mass=?*prior+?*(p.received-coalesce(mass*p.self/p.degree,0))
+                FROM pool p WHERE p.id=computed.cohort',[$restart,$d]);
+            if ((float)$db->value('SELECT sum(abs(mass-previous)) FROM computed')<1e-11) break;
+        }
+        $scale=100/($db->value('SELECT max(mass) FROM computed')?:1);
+        $db->run('UPDATE computed SET score=round(mass*?,1),service=prior*?,network=(mass-?*prior)*?,iterations=?',
+            [$scale,$scale*$restart,$restart,$scale,min($i,200)]);
+        $db->exec('CREATE TEMP TABLE positions AS SELECT person,rank() OVER (ORDER BY score DESC) place FROM computed;
+            UPDATE computed SET place=p.place FROM positions p WHERE computed.person=p.person;
+            DROP TABLE positions; DROP TABLE multiplier; DROP TABLE pool; DROP TABLE strength');
+    }
+
+    public static function pairs(ResearchStore $db): int {
+        return (int)$db->value('SELECT sum(a.size*(b.size-(t.a=t.b)))/2 FROM tie t
+            JOIN cohort a ON a.id=t.a JOIN cohort b ON b.id=t.b');
+    }
+}
+
+// Only explicitly edited weights travel in a URL, regardless of catalogue size.
+function scenarioWeights(ResearchStore $db,array $input): array {
+    $valid=[];
+    if (is_array($input['w']??null)) foreach ($input['w'] as $code=>$value) {
+        if ($db->value("SELECT 1 FROM entity WHERE kind='company' AND id=?",[$code])) $valid[$code]=true;
+    }
+    $weights=boardWeights($input,$valid);
+    $weights['w']=array_filter($weights['w']??[],fn($v)=>$v!=1);
+    return $weights;
+}
+
+function contributionRows(ResearchStore $db,string $id,array $weights,bool $method): array {
+    $scale=100/$db->value('SELECT max(mass) FROM scores');
+    $transfer=$scale*$weights['flow']/100;
+    $sql="SELECT b.person,e.name,b.score,b.cohort,b.previous,b.degree,
+        ?*b.previous*(1+(t.shared-1)*?/100.0)/b.degree received,
+        ?*a.previous*(1+(t.shared-1)*?/100.0)/a.degree sent
+        FROM scores a JOIN tie t ON t.a=a.cohort JOIN scores b ON b.cohort=t.b AND a.person<>b.person
+        JOIN entity e ON e.id=b.person AND e.kind='person' WHERE a.person=?
+        ORDER BY received DESC,e.rowid";
+    $args=[$transfer,$weights['repeat'],$transfer,$weights['repeat'],$id];
+    return $method?[$db->rows($sql.' LIMIT 2',$args),false]:windowRows($db,$sql,$args,'contributions');
+}
+
+function methodNodes(ResearchStore $db,array $score,array $weights,array $incoming): array {
+    $nodes=[$score];
+    if (!$incoming) return $nodes;
+    $first=$incoming[0];
+    $nodes[]=$first;
+    // Prefer a triangle so the worked example can explain both directions.
+    if (isset($incoming[1])) {
+        $mutual=$db->row("SELECT b.*,e.name FROM scores b JOIN entity e ON e.kind='person' AND e.id=b.person
+            JOIN tie t ON t.a=? AND t.b=b.cohort JOIN tie u ON u.a=? AND u.b=b.cohort
+            WHERE b.person NOT IN (?,?) ORDER BY b.previous*(1+(t.shared-1)*?/100.0)/b.degree DESC,e.rowid LIMIT 1",
+            [$score['cohort'],$first['cohort'],$score['person'],$first['person'],$weights['repeat']]);
+        $nodes[]=$mutual??$incoming[1];
+    }
+    return $nodes;
+}
+
+function serviceHistory(ResearchStore $db,string $id,array $weights,array $score): void {
+    [$promotions,$more]=windowRows($db,SEAT_QUERY.' JOIN promotion pr ON pr.sid=s.sid WHERE s.person=? ORDER BY s.sid',[$id],'promotions');
+    foreach ($promotions as $event):
+        $award=($weights['w'][$event['code']]??1)*$weights['ceo']/100;
+?>
+<p class="promotion"><strong>Director to CEO · <?=e($event['company'])?></strong><br>
+Director from <?=e($event['appointed'])?> → CEO from <?=e($event['ceo'])?><br>
++<?=number_format($award,2)?> service points in <?=$event['transition']?> · <a href="<?=e($event['source'])?>">Appointment evidence ↗</a></p>
+<?php endforeach; pager('promotions',$more,'profile');
+    [$years,$more]=windowRows($db,"WITH RECURSIVE service(company,start,yr,finish) AS (
+        SELECT company,start,start,finish FROM term WHERE person=?
+        UNION ALL SELECT company,start,yr+1,finish FROM service WHERE yr<finish
+    ) SELECT s.*,c.name,p.year FROM service s JOIN entity c ON c.kind='company' AND c.id=s.company
+        LEFT JOIN promotion p ON p.person=? AND p.company=s.company ORDER BY yr,s.company",[$id,$id],'points');
+?>
+<details class="points" id="points" <?=isset($_GET['points'])?'open':''?>><summary><?=number_format($score['points'],2)?> weighted service points · View by year</summary>
+<?php foreach ($years as $r):
+    $points=($weights['w'][$r['company']]??1)*(1+min(9,$r['yr']-$r['start'])*$weights['tenure']/100+($r['yr']===$r['year']?$weights['ceo']/100:0));
+?>
+<div class="year"><b><?=$r['yr']?></b><span><?=e($r['name'])?> +<?=number_format($points,2)?></span></div>
+<?php endforeach; pager('points',$more,'points'); ?>
+<p>Service points set the initial share before network calculations and scaling.</p></details>
+<?php
+    [$records,$more]=windowRows($db,SEAT_QUERY.' WHERE s.person=? ORDER BY s.first,s.sid',[$id],'history');
+    foreach ($records as $s): ?>
+<section><strong><?=e($s['company'])?></strong> · <?=e($s['role'])?>
+<p><?=$s['appointed']?'Appointed '.e($s['appointed']).' · Listed in ':'Start unknown · Observed on '?><a href="<?=e($s['source'])?>"><?=e($s['roster'])?> ↗</a>
+<?php if ($s['note']): ?><br><?=e($s['note'])?><?php endif ?></p>
+<a href="?<?=e(http_build_query(['network'=>1,'person'=>$id,'membership'=>$s['sid']]+$weights))?>#memberships">See this roster →</a></section>
+<?php endforeach; pager('history',$more,'profile');
+}
+
+// src/research.php
+
+function paramText(string $key): string {
+    return is_string($_GET[$key]??null) ? trim($_GET[$key]) : '';
+}
+
+function profileUrl(string $kind,string $id): string {
+    $route=$kind==='person'?'people':'companies';
+    return '?'.$route.'='.($id==='1'?'1&entity=1':rawurlencode($id));
+}
+
+function pageNumber(string $key): int {
+    return max(1,filter_var(paramText($key),FILTER_VALIDATE_INT) ?: 1);
+}
+
+// Only the displayed window is bounded. Never use it as the ranking population.
+function windowRows(ResearchStore $db,string $sql,array $args,string $key,int $size=24,?int $number=null): array {
+    $offset=min(($number??pageNumber($key))-1,intdiv(PHP_INT_MAX,$size))*$size;
+    $rows=$db->rows($sql.' LIMIT '.($size+1).' OFFSET '.$offset,$args);
+    $next=count($rows)>$size;
+    if ($next) array_pop($rows);
+    return [$rows,$next];
+}
+
+function pager(string $key,bool $next,string $anchor='',?array $params=null): void {
+    $params??=$_GET;
+    $n=isset($params[$key]) && is_numeric($params[$key])?max(1,(int)$params[$key]):1;
+    if ($n===1 && !$next) return;
+    $href=fn(int $p)=>'?'.e(http_build_query([$key=>$p]+$params)).($anchor?'#'.$anchor:'');
+    echo '<div class="paging">';
+    if ($n>1) echo '<a href="'.$href($n-1).'">← Previous</a>';
+    echo '<span>Page '.$n.'</span>';
+    if ($next) echo '<a href="'.$href($n+1).'">Next →</a>';
+    echo '</div>';
+}
+
+function observation(array $seat): string {
+    if ($seat['evidence']==='snapshot' && preg_match('/^\d{4}-\d{2}-\d{2}$/D',$seat['roster'])) {
+        return 'Checked '.gmdate('j M Y',strtotime($seat['roster']));
+    }
+    return $seat['roster'];
+}
+
+function companyName(string $name): string {
+    return $name==='Commonwealth Bank of Australia'?'Commonwealth Bank':$name;
+}
+
+function companyTile(array $company): void {
+    $label=$company['roster']??'No board observations';
+    if (($company['evidence']??'')==='snapshot') $label='Issuer snapshot';
+    elseif (str_contains($label,'partial')) $label='Partial roster';
+    else $label=str_replace(' annual report',' report',$label);
+?>
+<a class="issuer" href="<?=e(profileUrl('company',$company['id']))?>">
+<span class="initial"><?=e(mb_substr($company['name'],0,1))?></span>
+<span><strong><?=e(companyName($company['name']))?></strong><small><?=e(($company['ticker']!==''?$company['ticker'].' · ':'').$label)?></small></span>
+<?=glyph('next')?></a>
+<?php
+}
+
+// Single deterministic preview. Complete observations are available on the profile.
+const COMPANY_PREVIEW="SELECT e.*,s.roster,s.evidence,s.last FROM entity e LEFT JOIN seat s ON s.sid=(
+    SELECT sid FROM seat WHERE company=e.id ORDER BY last DESC,sid LIMIT 1) WHERE e.kind='company'";
+const SEAT_QUERY="SELECT s.*,s.company code,c.name company,p.name person_name
+    FROM seat s JOIN entity c ON c.kind='company' AND c.id=s.company
+    JOIN entity p ON p.kind='person' AND p.id=s.person";
+
+function suggestions(ResearchStore $db,string $q,string $kind=''): array {
+    if ($q==='') return [];
+    $items=[];
+    foreach (['company'=>'Companies','person'=>'People'] as $type=>$title) {
+        if ($kind!=='' && $type!==$kind) continue;
+        $eligible=$kind==='person'?' AND e.id IN (SELECT person FROM member)':'';
+        $rows=$db->rows("SELECT e.*,(SELECT c.name FROM seat s JOIN entity c ON c.kind='company' AND c.id=s.company
+            WHERE s.person=e.id ORDER BY sid LIMIT 1) first_company
+            FROM entity e WHERE e.kind=? AND instr(e.search,?)>0 $eligible ORDER BY e.name COLLATE NOCASE,e.id LIMIT 6",
+            [$type,mb_strtolower($q)]);
+        foreach ($rows as $r) $items[]=[$title,$r['name'],$type==='person'?($r['first_company']??''):$r['ticker'],profileUrl($type,$r['id']),$r['id']];
+    }
+    return $items;
+}
+
+function entityPicker(ResearchStore $db,string $kind,string $field,string $selected,string $label,bool $all=false): void {
+    $eligible=$field==='person'?' AND id IN (SELECT person FROM member)':'';
+    $options=$db->rows('SELECT id,name FROM entity WHERE kind=?'.$eligible.' ORDER BY name COLLATE NOCASE,id LIMIT 81',[$kind]);
+    if (count($options)>80) {
+        echo '<label>'.e($label).'<input name="'.e($field).'" value="'.e($selected).'" data-lookup="'.$kind.'" list="lookup-'.$field.'" autocomplete="off" placeholder="Find by name or ID"><datalist id="lookup-'.$field.'"></datalist></label>';
+        return;
+    }
+    echo '<label>'.e($label).'<select name="'.e($field).'">';
+    if ($all) echo '<option value="">All</option>';
+    foreach ($options as $r) echo '<option value="'.e($r['id']).'"'.($r['id']===$selected?' selected':'').'>'.e($r['name']).'</option>';
+    echo '</select></label>';
+}
+
+function evidenceLink(string $id,int $i,array $seat,string $label='View evidence'): void {
+    $target='ref-'.$id.'-'.$i;
+?>
+<a class="citation" href="#<?=e($target)?>"><?=glyph('evidence')?><?=e($label)?></a>
+<?php
+}
+
+function evidencePanel(string $id,int $i,array $seat,string $name): void {
+    $issuer=$seat['evidence']==='snapshot';
+    $page=parse_url($seat['source'],PHP_URL_FRAGMENT);
+    $doc=$seat['document']?:($issuer?'Issuer board page':$seat['company'].' annual report '.$seat['last']);
+    if ($page) $doc.=' · '.str_replace('page=','p. ',$page);
+    $mirror=str_starts_with($seat['source'],MIRROR);
+    $citation=implode(' · ',[$name,$seat['company'],$seat['role'],'Appointed '.($seat['appointed']?:'unknown'),observation($seat),$doc,$seat['source']]);
+?>
+<div class="ref" id="ref-<?=e($id)?>-<?=$i?>">
+<div class="refbody" role="dialog" aria-modal="true" aria-label="Evidence" tabindex="-1">
+<a class="close-ref" href="#content" aria-label="Close evidence">×</a>
+<div class="overline">Evidence / Board membership</div>
+<h2><?=e($name)?></h2><b><?=e($seat['company'])?></b>
+<p><?=e($seat['role'])?></p>
+<dl><dt>Reported appointment</dt><dd><?=e($seat['appointed']?:'Unknown')?></dd>
+<dt>Observation</dt><dd><?=e(observation($seat))?></dd></dl>
+<h3>Supporting source</h3><p><?=e($doc)?></p>
+<?php if ($seat['note']): ?><p><?=e($seat['note'])?></p><?php endif ?>
+<p class="callout"><?=$issuer?'The issuer page may have changed since this check. The snapshot does not establish the appointment date.':($mirror?'This report copy comes from a third-party mirror. It has not been authenticated against the issuer original.':'Check the cited source for the reported role and dates.')?></p>
+<a class="primary" target="_blank" rel="noreferrer" href="<?=e($seat['source'])?>">Open source <?=glyph("arrow")?></a>
+<button class="secondary copy" data-copy="<?=e($citation)?>">Copy citation</button>
+<a class="close-ref return" href="#content">Return to record</a>
+</div></div>
+<?php
+}
+
+function overview(ResearchStore $db): void {
+    $companies=$db->value("SELECT count(*) FROM entity WHERE kind='company'");
+    $samples=$db->rows(COMPANY_PREVIEW." ORDER BY e.seeded DESC,instr(lower(s.roster),'partial')>0,e.rowid LIMIT 6");
+?>
+<div class="hero">
+<div class="overline">Australian board research</div>
+<h1>See the people<br>behind the boards.</h1>
+<p>Explore Australian board appointments, shared service and the documents behind them.</p>
+<div class="buttons"><a class="primary" href="?network=1">Explore network <?=glyph('arrow')?></a>
+<a class="secondary" href="?companies=1">Browse companies</a></div>
+<svg class="constellation" viewBox="0 0 510 295" role="img" aria-label="Illustrative network">
+<?php
+// A decorative engraving, independent of the research graph.
+$nodes=[[29,123],[100,72],[112,202],[193,143],[237,44],[269,240],[314,107],[366,188],[425,54],[457,152],[427,254]];
+foreach ([[0,1],[0,2],[1,2],[1,3],[1,4],[2,3],[2,5],[3,4],[3,5],[3,6],[3,7],[4,6],[4,8],[5,7],[5,10],[6,7],[6,8],[6,9],[7,9],[7,10],[8,9],[9,10]] as [$a,$b]):
+    [$x,$y]=$nodes[$a]; [$u,$v]=$nodes[$b]; ?>
+<path d="M<?=$x?> <?=$y?> L<?=$u?> <?=$v?>"/>
+<?php endforeach;
+foreach ($nodes as $k=>[$x,$y]): $r=[5,14,9,23,8,12,16,24,9,12,6][$k]; ?>
+<g transform="translate(<?=$x?> <?=$y?>)">
+<?php if ($r>10): foreach (range(1,$r>15?8:3) as $ring): ?>
+<circle r="<?=$r+5*$ring?>" opacity="<?=1-$ring*.1?>"/>
+<?php endforeach; endif ?>
+<circle r="<?=$r?>" fill="<?=$k%3===2?'#bf8840':'#145d61'?>" stroke="none"/>
+<?php if ($r>14): ?><path d="M-9 9a9 8 0 0 1 18 0M-5-5a5 5 0 1 0 10 0 5 5 0 1 0-10 0" stroke="white" stroke-width="1.5"/><?php endif ?>
+</g>
+<?php endforeach ?>
+</svg>
+</div>
+<div class="strip"><?=glyph('data')?><b>Current collection</b><span>Board reports &amp; dated snapshots</span><span class="partial">Partial coverage</span><a href="?evidence=1">View coverage →</a></div>
+<div class="overview-grid">
+<div class="panel"><div class="row"><h2>Start with a company</h2><a href="?companies=1">View all <?=$companies?> →</a></div>
+<div class="tiles"><?php foreach ($samples as $company) companyTile($company); ?></div></div>
+<div class="sidecards">
+<div class="inkcard"><h2>Every connection<br>has a source.</h2>
+<div class="chain"><?=glyph('people')?><i></i><?=glyph('companies')?><i></i><?=glyph('evidence')?></div>
+<a href="?evidence=1">Check the evidence <?=glyph('arrow')?></a></div>
+<a class="plan" href="?method=1"><?=glyph('method')?><span><strong>Building the historical picture</strong><small>2006–2025 · Planned coverage</small></span><?=glyph('next')?></a>
+</div></div>
+<div class="panel ways"><h2>Ways to explore</h2><div>
+<?php foreach ([['people','people=1','Follow a director','Trace roles and appointments.'],['compare','companies=1&compare=1','Compare boards','Find shared directors.'],['evidence','archive=1','Check a source','Read the original report pages.']] as [$icon,$href,$title,$text]): ?>
+<a href="?<?=e($href)?>"><?=glyph($icon)?><span><b><?=$title?></b><small><?=$text?></small></span></a>
+<?php endforeach ?></div></div>
+<?php
+}
+
+function seatTable(ResearchStore $db,string $kind,string $id,string $page): void {
+    $person=$kind==='person';
+    $columns=[$person?'Company':'Director','Source role','Appointed','Observation','Source'];
+    [$records,$more]=windowRows($db,SEAT_QUERY." WHERE s.$kind=? ORDER BY s.last DESC,s.sid",[$id],$page);
+?>
+<div class="records" id="<?=$page?>"><table><thead><tr><?php foreach ($columns as $column): ?><th><?=$column?></th><?php endforeach ?></tr></thead><tbody>
+<?php foreach ($records as $s): ?>
+<tr><td><a href="<?=e($person?profileUrl('company',$s['code']):profileUrl('person',$s['person']))?>"><?=e($person?$s['company']:$s['person_name'])?></a></td>
+<td data-label="Role"><?=e($s['role'])?></td><td data-label="Appointed"><?=e($s['appointed']?:'Unknown')?></td>
+<td data-label="Observed"><?=e(observation($s))?></td><td><?php evidenceLink($s['person'],$s['sid'],$s); ?></td></tr>
+<?php endforeach ?>
+</tbody></table></div>
+<?php
+    if (!$records) echo '<p>No board observations on this page.</p>';
+    pager($page,$more,$page);
+    foreach ($records as $s) evidencePanel($s['person'],$s['sid'],$s,$s['person_name']);
+}
+
+function relationships(ResearchStore $db,string $kind,string $id,string $name): void {
+    // A sourced relationship can connect any two entities, in either direction.
+    $sql="SELECT r.*,e.name other_name,e.kind other_kind,e.id other_id,1 outgoing
+        FROM relation r JOIN entity e ON e.kind=r.dst_kind AND e.id=r.dst WHERE r.src_kind=? AND r.src=?
+        UNION ALL SELECT r.*,e.name,e.kind,e.id,0 FROM relation r JOIN entity e ON e.kind=r.src_kind AND e.id=r.src
+        WHERE r.dst_kind=? AND r.dst=? ORDER BY rid DESC";
+    [$rows,$more]=windowRows($db,$sql,[$kind,$id,$kind,$id],'links');
+    if (!$rows && pageNumber('links')===1) return;
+?>
+<h2 id="links">Documented relationships</h2>
+<p>These links are recorded separately from board service and do not affect scores.</p>
+<div class="panel">
+<?php foreach ($rows as $r): ?>
+<div class="relation">
+<?php $other='<a href="'.e(profileUrl($r['other_kind'],$r['other_id'])).'">'.e($r['other_name']).'</a>'; ?>
+<span><?=$r['outgoing']?e($name):$other?> → <b><?=e($r['label'])?></b> → <?=$r['outgoing']?$other:e($name)?></span>
+<a href="<?=e($r['source'])?>" target="_blank" rel="noreferrer"><?=e($r['observed'])?> · Source →</a>
+<?php if ($r['note']!==''): ?><p><?=e($r['note'])?></p><?php endif ?></div>
+<?php endforeach ?>
+</div>
+<?php pager('links',$more,'links');
+}
+
+function profilePage(ResearchStore $db,array $entity): void {
+    $kind=$entity['kind']; $key=$entity['id'];
+    $person=$kind==='person';
+    $count=(int)$db->value("SELECT count(*) FROM seat WHERE $kind=?",[$key]);
+?>
+<a class="backlink" href="?<?=$person?'people':'companies'?>=1">← <?=$person?'People':'Companies'?></a>
+<h1><?=e($entity['name'])?></h1>
+<p><?=e(implode(' · ',array_filter([$entity['ticker'],$entity['sector'],'ID '.$key])))?> · <?=$count?> board observation<?=$count===1?'':'s'?></p>
+<?php if ($count): ?>
+<div class="buttons"><a class="primary" href="?network=1&amp;<?=$kind?>=<?=e($key)?>">Explore connections <?=glyph('arrow')?></a>
+<?php if ($person): ?><a class="secondary" href="?network=1&amp;person=<?=e($key)?>#profile">Model score</a>
+<?php if (defined('OBC_DIRECTORY')): ?><a href="?network=1&amp;person=<?=e($key)?>&amp;review=1#appointments">Review appointments</a><?php endif ?>
+<?php else: ?><a class="secondary" href="?companies=1&amp;compare=1&amp;left=<?=e($key)?>">Compare boards</a><?php endif ?></div>
+<h2><?=$person?'Board service':'Board records'?></h2>
+<?php seatTable($db,$kind,$key,'records'); endif;
+relationships($db,$kind,$key,$entity['name']);
+if (!$count) return;
+?>
+<h2 id="connections">Connections</h2>
+<?php
+    if ($person) {
+        $sql="SELECT DISTINCT a.company,a.roster,c.name company_name,b.person,p.name
+            FROM seat a JOIN seat b ON b.company=a.company AND b.roster=a.roster AND b.person<>a.person
+            JOIN entity c ON c.kind='company' AND c.id=a.company JOIN entity p ON p.kind='person' AND p.id=b.person
+            WHERE a.person=? ORDER BY a.company,a.roster,b.person";
+        [$rows,$more]=windowRows($db,$sql,[$key],'connections');
+        $previous=null;
+        foreach ($rows as $r) {
+            if ($previous!==[$r['company'],$r['roster']]) {
+                if ($previous) echo '</div></div>';
+                echo '<div class="panel"><b>'.e($r['company_name'].' · '.$r['roster']).'</b><div class="peerlist">';
+                $previous=[$r['company'],$r['roster']];
+            }
+            echo '<a href="'.e(profileUrl('person',$r['person'])).'">'.e($r['name']).'</a>';
+        }
+        if ($previous) echo '</div></div>';
+    } else {
+        // Visit this company's directors before looking up their other issuer names.
+        $sql="SELECT DISTINCT b.person,p.name,b.company,c.name company_name,b.roster FROM seat b
+            CROSS JOIN entity c ON c.kind='company' AND c.id=b.company CROSS JOIN entity p ON p.kind='person' AND p.id=b.person
+            WHERE b.person IN (SELECT person FROM seat WHERE company=?) AND b.company<>?
+            ORDER BY b.person,b.company,b.roster";
+        [$rows,$more]=windowRows($db,$sql,[$key,$key],'connections');
+        foreach ($rows as $r) {
+            echo '<p><a href="'.e(profileUrl('person',$r['person'])).'">'.e($r['name']).'</a> also appears at <a href="'.
+                e(profileUrl('company',$r['company'])).'">'.e($r['company_name']).'</a> · '.e($r['roster']).'</p>';
+        }
+    }
+    if (!$rows) echo '<p>No documented matches on this page.</p>';
+    pager('connections',$more,'connections');
+?>
+<p class="callout">These observations do not establish uninterrupted service. A missing name does not establish a resignation. <a href="?archive=1">See the leadership archive</a> for additional roles.</p>
+<?php
+}
+
+function comparison(ResearchStore $db): void {
+    $left=paramText('left');
+    if ($left==='') $left=(string)$db->value("SELECT id FROM entity WHERE kind='company' ORDER BY rowid LIMIT 1");
+    $right=paramText('right');
+    if ($right==='') $right=(string)$db->value('SELECT company FROM seat WHERE company<>? AND person IN
+        (SELECT person FROM seat WHERE company=?) ORDER BY sid LIMIT 1',[$left,$left]);
+    if ($right==='') $right=(string)$db->value("SELECT id FROM entity WHERE kind='company' AND id<>? LIMIT 1",[$left]);
+?>
+<h1>Compare boards</h1><p>Compare all available observations at two companies. Matching identities do not establish concurrent service.</p>
+<form class="filters"><input type="hidden" name="companies" value="1">
+<?php entityPicker($db,'company','left',$left,'Left company'); entityPicker($db,'company','right',$right,'Right company'); ?>
+<button name="compare" value="1">Compare</button></form>
+<?php
+    $names=$db->run("SELECT id,name FROM entity WHERE kind='company' AND id IN (?,?)",[$left,$right])->fetchAll(PDO::FETCH_KEY_PAIR);
+    if (count($names)!==2) { echo '<p>Choose two different companies from the directory.</p>'; return; }
+    $common='SELECT person FROM seat WHERE company=? INTERSECT SELECT person FROM seat WHERE company=?';
+    $n=$db->value("SELECT count(*) FROM ($common)",[$left,$right]);
+    [$rows,$more]=windowRows($db,"SELECT id,name FROM entity WHERE kind='person' AND id IN ($common) ORDER BY name COLLATE NOCASE,id",[$left,$right],'shared');
+?>
+<div class="panel" id="shared"><h2>Shared directors · <?=$n?></h2><div class="peerlist">
+<?php foreach ($rows as $r): ?><a href="<?=e(profileUrl('person',$r['id']))?>"><?=e($r['name'])?></a><?php endforeach ?>
+<?php if (!$n): ?>No shared identities documented for these observations.<?php endif ?></div>
+<?php pager('shared',$more,'shared'); ?></div>
+<?php foreach (['a'=>$left,'b'=>$right] as $page=>$code): ?><h2><?=e($names[$code])?></h2>
+<?php seatTable($db,'company',$code,$page); endforeach;
+}
+
+function coverageTable(ResearchStore $db): void {
+    [$years,$moreYears]=windowRows($db,'SELECT DISTINCT last FROM seat ORDER BY last DESC',[],'periods',4);
+    [$companies,$more]=windowRows($db,"SELECT id,name FROM entity WHERE kind='company' ORDER BY name COLLATE NOCASE,id",[],'companiesPage');
+?>
+<h1>Evidence &amp; coverage</h1><p>Open a company to inspect individual records. A gap means the dataset does not cover that observation.</p>
+<div class="buttons"><a class="primary" href="?stats=1">Stats &amp; sources <?=glyph('arrow')?></a><a class="secondary" href="?archive=1">2024 archive</a><a href="?cards=1">Issuer snapshots →</a></div>
+<?php if ($moreYears || pageNumber('periods')>1) { echo '<b>Observation years</b>'; pager('periods',$moreYears); } ?>
+<div class="records"><table><thead><tr><th>Company</th><?php foreach ($years as $y): ?><th><?=$y['last']?></th><?php endforeach ?></tr></thead><tbody>
+<?php foreach ($companies as $c): ?>
+<tr><td><a href="<?=e(profileUrl('company',$c['id']))?>"><?=e($c['name'])?></a></td>
+<?php foreach ($years as $y): $s=$db->row('SELECT source,roster,evidence FROM seat WHERE company=? AND last=? ORDER BY sid LIMIT 1',[$c['id'],$y['last']]); ?>
+<td data-label="<?=$y['last']?>"><?php if (!$s): ?>Not covered<?php else: ?><a href="<?=e($s['source'])?>" target="_blank" rel="noreferrer"><?=e(observation($s))?> →</a><?php endif ?></td>
+<?php endforeach ?></tr><?php endforeach ?></tbody></table></div>
+<?php pager('companiesPage',$more); ?>
+<div class="panel"><h2>Limits of the collection</h2><p>The bundled annual reports are held on a third-party mirror. File checks confirm matching bytes, not the accuracy of every claim. Macquarie Group includes only shared directors identified in the Bank report.</p>
+<p>The planned history covers 500 ASX operating companies across 2006–2025. The <a href="?crawler=1">IOZ collection pilot</a> uses fund holdings as a size proxy and stays separate from this dataset.</p>
+<small>Dataset revision <?=e($db->value("SELECT substr(seed,1,12)||'-'||revision FROM state"))?></small></div>
+<?php
+}
+
+function directoryListing(ResearchStore $db,string $view): void {
+    $q=paramText('q');
+    $cards=isset($_GET['tiles']);
+    $reverse=isset($_GET['desc']);
+    $params=[$view=>1,'q'=>$q];
+    $filters=match($view) {
+        'people'=>['company','role','type'],
+        'companies'=>['sector','year','type'],
+        default=>[]
+    };
+    $where=''; $args=[]; $conditions=[];
+    if ($q!=='') { $where.=' AND instr(e.search,?)>0'; $args[]=mb_strtolower($q); }
+    foreach ($filters as $field) {
+        $value=paramText($field);
+        if ($value==='') continue;
+        $params[$field]=$value;
+        if ($field==='sector') $where.=' AND e.sector=?';
+        else $conditions[]='m.'.(['year'=>'last','type'=>'evidence'][$field]??$field).'=?';
+        $args[]=$value;
+    }
+    $kind=$view==='people'?'person':'company';
+    $matches=implode(' AND ',$conditions);
+    if ($conditions) $where.=" AND EXISTS(SELECT 1 FROM seat m WHERE m.$kind=e.id AND $matches)";
+    $desc=$reverse?'DESC':'ASC';
+    $order=" ORDER BY e.name COLLATE NOCASE $desc,e.id $desc";
+    $total=0;
+    $companies=$people=[];
+    if ($view!=='people') {
+        $total+=$db->value("SELECT count(*) FROM entity e WHERE kind='company'".$where,$args);
+        $preview=COMPANY_PREVIEW;
+        $previewArgs=[];
+        if ($conditions) {
+            $preview=str_replace('FROM seat WHERE company=e.id','FROM seat m WHERE m.company=e.id AND '.$matches,$preview);
+            $previewArgs=array_slice($args,-count($conditions));
+        }
+        [$companies,$moreCompanies]=windowRows($db,$preview.$where.$order,[...$previewArgs,...$args],'firms');
+    }
+    if ($view!=='companies') {
+        $total+=$db->value("SELECT count(*) FROM entity e WHERE kind='person'".$where,$args);
+        [$people,$morePeople]=windowRows($db,"SELECT e.name,e.id FROM entity e WHERE e.kind='person'".$where.$order,$args,'directors');
+    }
+?>
+<h1><?=$view==='search'?'Search results':ucfirst($view)?></h1>
+<p><?=$view==='people'?'Find board members by name, recorded role or company.':($view==='companies'?'Browse companies and their latest observations.':'Matching companies and people in the research collection.')?></p>
+<form class="filters">
+<input type="hidden" name="<?=$view?>" value="1">
+<label>Search<input type="search" name="q" value="<?=e($q)?>" placeholder="Name or ID"></label>
+<?php foreach ($filters as $field):
+    if ($field==='company') { entityPicker($db,'company','company',paramText('company'),'Company',true); continue; }
+    $options=match($field) {
+        'role'=>$db->run('SELECT DISTINCT role FROM seat ORDER BY role LIMIT 81')->fetchAll(PDO::FETCH_COLUMN),
+        'sector'=>$db->run("SELECT DISTINCT sector FROM entity WHERE kind='company' AND sector<>'' ORDER BY sector LIMIT 81")->fetchAll(PDO::FETCH_COLUMN),
+        'year'=>$db->run('SELECT DISTINCT last FROM seat ORDER BY last DESC')->fetchAll(PDO::FETCH_COLUMN),
+        'type'=>['report','snapshot']
+    };
+?>
+<label><?=$field==='type'?'Evidence':ucfirst($field)?>
+<?php if (count($options)>80): ?><input name="<?=$field?>" value="<?=e(paramText($field))?>" placeholder="Exact <?=$field?>">
+<?php else: ?><select name="<?=$field?>"><option value="">All</option>
+<?php foreach ($options as $value): ?><option value="<?=e((string)$value)?>" <?=paramText($field)===(string)$value?'selected':''?>><?=e(['report'=>'Annual report','snapshot'=>'Issuer snapshot'][$value]??(string)$value)?></option><?php endforeach ?></select><?php endif ?></label>
+<?php endforeach ?>
+<?php if ($cards): ?><input type="hidden" name="tiles" value="1"><?php endif ?>
+<?php if ($reverse): ?><input type="hidden" name="desc" value="1"><?php endif ?>
+<button>Apply</button><a href="?<?=$view?>=1">Clear filters</a></form>
+<div class="row"><b><?=number_format($total)?> results</b>
+<a href="?<?=e(http_build_query($params+($reverse?[]:['desc'=>1])+($cards?['tiles'=>1]:[])))?>">Name <?=$reverse?'↓':'↑'?></a>
+<?php if ($view==='companies'): ?><a href="?<?=e(http_build_query($params+['firms'=>pageNumber('firms')]+($reverse?['desc'=>1]:[])+($cards?[]:['tiles'=>1])))?>"><?=$cards?'Table view':'Card view'?></a><a href="?companies=1&amp;compare=1">Compare boards →</a><?php endif ?></div>
+<?php if (!$total): ?><p>No matching records in this dataset for “<?=e($q)?>”. <a href="?companies=1">Browse companies</a></p><?php endif ?>
+<?php if ($companies): ?>
+<?php if ($cards): ?><div class="tiles"><?php foreach ($companies as $c) companyTile($c); ?></div>
+<?php else: ?><div class="records"><table><thead><tr><th>Company</th><th>ASX code</th><th>Latest match</th><th>Evidence</th></tr></thead><tbody>
+<?php foreach ($companies as $c): ?><tr><td><a href="<?=e(profileUrl('company',$c['id']))?>"><?=e($c['name'])?></a></td><td data-label="ASX code"><?=e($c['ticker']?:'—')?></td><td data-label="Observed"><?=isset($c['roster'])?e(observation($c)):'Not covered'?></td><td><?=match($c['evidence']){'snapshot'=>'Issuer snapshot','report'=>'Annual report',default=>'—'}?></td></tr><?php endforeach ?>
+</tbody></table></div><?php endif; endif;
+if (isset($moreCompanies)) pager('firms',$moreCompanies);
+if ($people): ?>
+<div class="records"><table><thead><tr><th>Person</th><th>Company</th><th>Source role</th></tr></thead><tbody>
+<?php foreach ($people as $p):
+    $seatArgs=$conditions?array_slice($args,-count($conditions)):[];
+    $seats=$db->rows("SELECT c.name,m.role FROM seat m JOIN entity c ON c.id=m.company AND c.kind='company' WHERE m.person=?".
+        ($conditions?' AND '.$matches:'').' ORDER BY m.sid LIMIT 4',[$p['id'],...$seatArgs]);
+    $more=count($seats)>3;
+    $seats=array_slice($seats,0,3);
+?>
+<tr><td><a href="<?=e(profileUrl('person',$p['id']))?>"><?=e($p['name'])?></a></td><td data-label="Company"><?=e(implode(' · ',array_unique(array_column($seats,'name')))?:'—')?><?=$more?' …':''?></td><td data-label="Role"><?=e(implode(' · ',array_unique(array_column($seats,'role')))?:'—')?><?=$more?' …':''?></td></tr>
+<?php endforeach ?></tbody></table></div>
+<?php endif;
+    if (isset($morePeople)) pager('directors',$morePeople);
+}
+
+function researchPage(ResearchStore $db,string $view,string $nonce): void {
+    $key=paramText($view);
+    if ($key==='1') $key=paramText('entity');
+    $entity=null;
+    if (in_array($view,['people','companies'],true) && $key!=='') {
+        $entity=$db->row('SELECT * FROM entity WHERE kind=? AND id=?',[$view==='people'?'person':'company',$key]);
+        if (!$entity) http_response_code(404);
+    }
+    $titles=['home'=>'Overview','companies'=>'Companies','people'=>'People','evidence'=>'Evidence & coverage','review'=>'Review','search'=>'Search results'];
+    pageStart($entity['name']??$titles[$view],$nonce);
+    pageNav($view==='search'?'home':$view);
+    echo '<main class="research">';
+    if ($view==='home') overview($db);
+    elseif ($view==='review') {
+?>
+<h1>Review</h1><p>Check each submission against the cited source before recording a decision.</p>
+<div class="pair"><div class="panel"><h2>Agent notes</h2><p>Checking a note leaves collection records unchanged.</p><a href="?host=1#waiting">Waiting for a person →</a></div>
+<div class="panel"><h2>Appointment records</h2><p>Only record explicitly reported gender. Reviews have no effect on model scores.</p><a href="?people=1">Choose a person →</a></div></div>
+<?php
+    } elseif ($entity) profilePage($db,$entity);
+    elseif ($view==='evidence') coverageTable($db);
+    elseif ($view==='companies' && isset($_GET['compare'])) comparison($db);
+    elseif ($key!=='' && $view!=='search') echo '<h1>Record unavailable</h1><a href="?'.$view.'=1">Return to directory</a>';
+    else directoryListing($db,$view);
+    echo '</main>';
+}
+
+function networkMap(ResearchStore $db,string $id,array $scenario,string $choice): void {
+    $seat=$db->row(SEAT_QUERY.' WHERE s.person=? AND s.sid=?',[$id,paramText('membership')]);
+    if (!$seat && $choice!=='') $seat=$db->row(SEAT_QUERY.' WHERE s.person=? AND s.company=? ORDER BY s.sid LIMIT 1',[$id,$choice]);
+    $seat??=$db->row(SEAT_QUERY.' WHERE s.person=? ORDER BY s.sid LIMIT 1',[$id]);
+    $seatPage=pageNumber('memberships');
+    if (!isset($_GET['memberships'])) {
+        $seatPage=1+intdiv($db->value('SELECT count(*) FROM seat WHERE person=? AND sid<?',[$id,$seat['sid']]),6);
+    }
+    [$seats,$moreSeats]=windowRows($db,SEAT_QUERY.' WHERE s.person=? ORDER BY s.sid',[$id],'memberships',6,$seatPage);
+    if ($seats && !in_array($seat['sid'],array_column($seats,'sid'),true)) $seat=$seats[0];
+    $args=[$seat['code'],$seat['roster'],$id];
+    $peers='SELECT DISTINCT person FROM seat WHERE company=? AND roster=? AND person<>?';
+    $count=$db->value("SELECT count(*) FROM ($peers)",$args);
+    [$roster,$more]=windowRows($db,"SELECT e.id,e.name,(SELECT min(sid) FROM seat WHERE company=? AND roster=? AND person=e.id) point
+        FROM entity e WHERE e.kind='person' AND e.id IN ($peers) ORDER BY e.name COLLATE NOCASE,e.id",
+        [$seat['code'],$seat['roster'],...$args],'peers');
+    $list=isset($_GET['list'])?['list'=>1]:[];
+    $url=fn($params)=>'?'.e(http_build_query($params+['network'=>1,'person'=>$id,'company'=>$choice]+$scenario));
+    $focus=['membership'=>$seat['sid'],'memberships'=>$seatPage,'peers'=>pageNumber('peers')];
+?>
+<div class="network-tools">
+<form><input type="hidden" name="network" value="1">
+<?php entityPicker($db,'person','person',$id,'Explore from'); ?>
+<?php foreach ($scenario as $field=>$value) foreach ((array)$value as $k=>$v): ?>
+<input type="hidden" name="<?=e(is_array($value)?$field.'['.$k.']':$field)?>" value="<?=e((string)$v)?>">
+<?php endforeach ?><button>Go</button></form>
+<div><a class="secondary" href="<?=$url($focus)?>" <?=$list?'':'aria-current="true"'?>>Map</a>
+<a class="secondary" href="<?=$url($focus+['list'=>1])?>" <?=$list?'aria-current="true"':''?>>List</a></div>
+<a href="#weights">Scoring settings ↓</a>
+</div>
+<div class="explorer">
+<div class="panel">
+<h2 id="memberships">Board memberships</h2>
+<?php if (!$list): ?>
+<div class="diagram">
+<a class="rootnode" href="<?=e(profileUrl('person',$id))?>"><?=glyph('people')?><?=e($seat['person_name'])?></a>
+<div class="branches"><?php foreach ($seats as $s): ?>
+<a href="<?=$url(['membership'=>$s['sid'],'memberships'=>$seatPage])?>" <?=$s['sid']===$seat['sid']?'aria-current="true"':''?>><?=glyph('companies')?><span><?=e(companyName($s['company']))?><small><?=e(observation($s))?></small></span></a>
+<?php endforeach ?></div></div>
+<?php else: ?>
+<?php foreach ($seats as $s): ?><p><a href="<?=$url(['membership'=>$s['sid'],'memberships'=>$seatPage]+$list)?>"><?=e($s['person_name'].' → '.$s['company'].' · '.observation($s))?></a></p><?php endforeach ?>
+<?php endif ?>
+<?php pager('memberships',$moreSeats,'memberships',['network'=>1,'person'=>$id,'memberships'=>$seatPage,'company'=>$choice]+$list+$scenario); ?>
+<h3 id="peers">On the same roster · <?=$count?></h3>
+<div class="peerlist"><?php foreach ($roster as $peer): ?>
+<a href="<?=$url(['person'=>$peer['id'],'company'=>$seat['code'],'membership'=>$peer['point']]+$list)?>"><?=e($peer['name'])?></a>
+<?php endforeach ?></div>
+<?php pager('peers',$more,'peers',['network'=>1,'person'=>$id,'company'=>$choice]+$focus+$list+$scenario); ?>
+</div>
+<div class="panel inspector"><div class="overline"><?=glyph('evidence')?> Evidence</div>
+<h2><?=e($seat['company'])?></h2><p><?=e(observation($seat))?></p>
+<b><?=e($seat['person_name'])?></b><p><?=e($seat['role'])?></p><p>Appointed · <?=e($seat['appointed']?:'Unknown')?></p>
+<?php evidenceLink($id,$seat['sid'],$seat,'Why this connection appears'); ?>
+<p><a class="primary" href="<?=e(profileUrl('person',$id))?>">View person profile <?=glyph('arrow')?></a></p>
+<a href="<?=e(profileUrl('company',$seat['code']))?>">See company records →</a>
+<?php if ($db->value("SELECT 1 FROM relation WHERE (src_kind='person' AND src=?) OR (dst_kind='person' AND dst=?) LIMIT 1",[$id,$id])): ?>
+<p><a href="<?=e(profileUrl('person',$id))?>#links">Other documented relationships →</a></p>
+<?php endif ?>
+</div></div>
+<?php evidencePanel($id,$seat['sid'],$seat,$seat['person_name']);
 }
 
 // src/directory.php
@@ -2541,7 +3863,7 @@ function e(string $s): string { return htmlspecialchars($s, ENT_QUOTES | ENT_SUB
 $snapshot = json_decode(file_get_contents(__DIR__.'/../snapshot.json'), true, 512, JSON_THROW_ON_ERROR);
 $boards = [];
 foreach ($snapshot as $item) {
-    if (isset($item['ticker'])) $boards[$item['ticker']] = $item['board'];
+    if (isset($item['ticker'],$item['board'])) $boards[$item['ticker']] = $item['board']+['source'=>$item['source']??''];
 }
 $hosted = defined('OBC_DIRECTORY');
 if (defined('OBC_MCP')) {
@@ -2558,7 +3880,7 @@ if (isset($_GET['agents']) && PHP_SAPI !== 'cli') {
     $entryHost = $_SERVER['HTTP_HOST'] ?? '';
     $entryScript = $_SERVER['SCRIPT_NAME'] ?? '';
     $entry = preg_match('/^[A-Za-z0-9.-]+(?::\d+)?$/', $entryHost) && preg_match('~^/[A-Za-z0-9_./-]+\.php$~D', $entryScript) ? 'https://'.$entryHost.$entryScript : '';
-    echo '<main>'.(is_string($home) && $home !== '' && is_dir($home) ? AgentGate::briefing($home, $entry) : '<h1>Agents</h1><p>This workspace is not installed.</p>').'</main>';
+    echo '<main>'.(is_string($home ?? null) && $home !== '' && is_dir($home) ? AgentGate::briefing($home, $entry) : '<h1>Agents</h1><p>This workspace is not installed.</p>').'</main>';
     pageEnd();
     return;
 }
@@ -2583,7 +3905,7 @@ if ($hosted) {
     $last = is_file($history) ? ObcInstaller::readJson($history) : [];
     $steps = $last['steps'] ?? [];
     $notice = $last['notice'] ?? '';
-    if ($_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['appointment'])) {
+    if (PHP_SAPI!=='cli' && $_SERVER['REQUEST_METHOD'] === 'POST' && !isset($_POST['appointment'])) {
         if (!is_string($_POST['refresh'] ?? null) || !hash_equals($pinAccess['csrf'], $_POST['refresh'])) {
             http_response_code(403);
             exit('Please reload the directory.');
@@ -2714,7 +4036,7 @@ function boardGraph(array $snapshot, array $boards): array {
         $rosters[$code][$roster][$id] = $members[$code][$id] = true;
     };
     foreach ($snapshot as $row) {
-        if (!isset($row['ticker']) && preg_match('~director|chair~i', $row['role'])) {
+        if (!isset($row['board']) && preg_match('~director|chair~i', $row['role'])) {
             $seat($row['company_id'], $row['company'], $row['roster_label'] ?? $row['year'].' annual report', $row['person_id'],
                 $row['name'], $row['role'], $row['appointed'], $row['source'], $row['detail'], $row['ceo_appointed'] ?? '');
             foreach ($row['age_observations'] ?? [] as $observation) {
@@ -2736,9 +4058,9 @@ function boardGraph(array $snapshot, array $boards): array {
     }
     foreach ($boards as $ticker => $board) {
         foreach ($board['directors'] as $name => $role) {
-            $seat($ticker, $ticker === 'BSL' ? 'BlueScope Steel' : 'Computershare',
+            $seat($ticker, ['BSL'=>'BlueScope Steel','CPU'=>'Computershare'][$ticker]??$board['company'],
                 substr($board['checked'],0,10), hash('sha256', $ticker."\0".$name),
-                $name, $role, '', BOARDS[$ticker]);
+                $name, $role, '', BOARDS[$ticker]??$board['source']);
         }
     }
     // Co-service requires the same roster. Preserve the company IDs behind each tie.
@@ -2764,6 +4086,7 @@ function boardWeights(array $input, array $companies): array {
         'ceo' => $read($input['ceo'] ?? null, 50, 0, 200),
         'repeat' => $read($input['repeat'] ?? null, 100, 0, 300),
     ];
+    $weights['w']=[];
     foreach ($companies as $code => $_) {
         $weights['w'][$code] = $read($input['w'][$code] ?? null, 1, 0.25, 5);
     }
@@ -2876,10 +4199,21 @@ function appointmentCounts(array $rows, string $group): array {
     return $counts;
 }
 
-$reviews = [];
+if (PHP_SAPI==='cli' && defined('OBC_NETWORK_TEST')) return;
+$researchHome=$hosted?$home:dirname(__DIR__).'/data';
+$research=new ResearchStore($researchHome,$snapshot,$boards);
+if (PHP_SAPI==='cli' && ($argv[1]??'')==='--import-research') {
+    try {
+        $added=$research->ingest(STDIN);
+        echo "Imported $added new records.\n";
+    } catch (Throwable $error) {
+        fwrite(STDERR,'Import rolled back. '.$error->getMessage()."\n");
+        exit(1);
+    }
+    return;
+}
 if ($hosted && (isset($_GET['network']) || isset($_GET['stats']))) {
     $reviewFile = $home.'/appointment-reviews.json';
-    $readReviews = static fn()=>is_file($reviewFile) ? ObcInstaller::readJson($reviewFile) : [];
     if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['appointment'])) {
         if (!is_string($_POST['csrf'] ?? null) || !hash_equals($pinAccess['csrf'],$_POST['csrf'])) {
             http_response_code(403);
@@ -2888,35 +4222,49 @@ if ($hosted && (isset($_GET['network']) || isset($_GET['stats']))) {
         $key = $_POST['appointment'];
         $gender = $_POST['gender'] ?? '';
         $source = is_string($_POST['source'] ?? null) ? trim($_POST['source']) : '';
-        $row = is_string($key) ? (appointmentRows(boardGraph($snapshot,$boards),[])[$key] ?? null) : null;
+        $row = is_string($key) ? $research->row('SELECT person id FROM seat WHERE appointment=? LIMIT 1',[$key]) : null;
         if (!$row || !is_string($gender) || !isset(GENDER_LABELS[$gender]) ||
             ($gender!=='unknown' && (strlen($source)>1500 || !filter_var($source,FILTER_VALIDATE_URL)
                 || parse_url($source,PHP_URL_SCHEME)!=='https' || parse_url($source,PHP_URL_USER)!==null))) {
             http_response_code(422);
             exit('Select a valid appointment and supply a public HTTPS source or choose Unreported. Go back to correct the entry.');
         }
-        $guard = fopen($home.'/appointment-reviews.lock','c');
-        if (!$guard || !flock($guard,LOCK_EX)) throw new RuntimeException('Review storage unavailable');
-        try {
-            $reviews = $readReviews();
-            if ($gender==='unknown') unset($reviews[$key]);
-            else $reviews[$key] = compact('gender','source') + ['recorded'=>time(),'person_id'=>$row['id'],
-                'company_id'=>$row['code'],'appointed'=>$row['date']];
-            ObcInstaller::jsonFile($reviewFile,$reviews);
-        } finally { fclose($guard); }
+        if ($gender==='unknown') $research->run('DELETE FROM review WHERE appointment=?',[$key]);
+        else $research->run('INSERT OR REPLACE INTO review VALUES(?,?,?,?)',[$key,$gender,$source,time()]);
         header('Location: ?'.http_build_query(['network'=>1,'person'=>$row['id'],'saved'=>1]+array_intersect_key($_GET,
             array_flip(['company','w','flow','tenure','ceo','repeat']))).'#appointments',true,303);
         return;
     }
-    $reviews = $readReviews();
 }
-
-if (PHP_SAPI === 'cli' && defined('OBC_NETWORK_TEST')) return;
+// Give all panels on one request the same committed revision.
+$research->exec('BEGIN');
+if (isset($_GET['suggest'])) {
+    header('Content-Type: application/json');
+    header('Cache-Control: private, no-store');
+    echo json_encode(suggestions($research,paramText('q'),paramText('kind')),JSON_THROW_ON_ERROR);
+    return;
+}
+$destination=array_key_first(array_intersect_key(array_flip(['companies','people','evidence','review','search']),$_GET));
+if (!$destination && isset($_GET['q']) && !isset($_GET['archive'])) $destination='search';
+if (!$destination && !array_intersect_key($_GET,array_flip(['cards','network','stats','method','documents','archive']))) $destination='home';
+if ($destination) {
+    researchPage($research,$destination,$styleNonce);
+    if ($destination==='home' && $hosted) {
+        echo '<details class="sheet"><summary>Issuer snapshot details</summary>';
+        foreach ($boards as $ticker=>$board) {
+            echo '<p>'.e($ticker).' · Retrieved '.e($board['checked']).' · SHA-256 <code>'.e($board['sha256']).'</code></p>';
+        }
+        echo '<a href="?cards=1">View issuer board cards →</a></details>';
+        refreshButton($pinAccess['csrf'],'Refresh boards');
+        activityPanel($styleNonce,$notice,$steps);
+    }
+    pageEnd();
+    return;
+}
 if (isset($_GET['stats'])) {
-    $graph = boardGraph($snapshot,$boards);
     $reports = [];
     foreach ($snapshot as $row) {
-        if (isset($row['ticker'])) continue;
+        if (isset($row['board'])) continue;
         $url = explode('#',$row['source'])[0];
         $reports[$url]['issuers'][$row['company_id']] = $row['company'];
         $reports[$url]['pages'][$row['page']] = true;
@@ -2932,7 +4280,15 @@ if (isset($_GET['stats'])) {
         }
     }
     $m = $last['metrics'] ?? null;
-    $pairs = intdiv(array_sum(array_map('count',$graph['edges'])),2);
+    $pairs=ResearchRank::pairs($research);
+    $storeBytes=filesize($researchHome.'/research.sqlite');
+    $metrics=[
+        'Companies'=>$research->value("SELECT count(*) FROM entity WHERE kind='company'"),
+        'People'=>$research->value("SELECT count(*) FROM entity WHERE kind='person'"),
+        'Board observations'=>$research->value('SELECT count(*) FROM seat'),
+        'Colleague pairs'=>$pairs,
+        'Other relationships'=>$research->value('SELECT count(*) FROM relation'),
+    ];
     pageStart('Stats & sources',$styleNonce);
 ?>
 
@@ -2957,15 +4313,15 @@ th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider
 <div class="subnav"><a href="#appointments">Appointments ↓</a><a href="#documents">Source documents ↓</a><a href="#limits">API limits ↓</a></div>
 
 <div class="metrics">
-<?php foreach (['Companies'=>count($graph['companies']),'Director profiles'=>count($graph['people']),'Colleague pairs'=>$pairs,'Board sources'=>count($reports)+count($boards)] as $label=>$value): ?>
+<?php foreach ($metrics as $label=>$value): ?>
 <div><strong><?=number_format($value)?></strong><?=$label?></div>
 <?php endforeach ?>
 </div>
 <p>Each pair counts once across all shared rosters. Live profiles stay separate by issuer until identities are reviewed. Historical coverage is partial.</p>
 <div class="split">
 <section><h2>Data storage</h2>
-<b><?=$bytes($snapshotBytes+$cacheBytes)?> · active board data</b>
-<p><?=$bytes($snapshotBytes)?> release snapshot<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache, extracts, reviews and refresh log<?php endif ?>.</p>
+<b><?=$bytes($snapshotBytes+$cacheBytes+$storeBytes)?> · active board data</b>
+<p><?=$bytes($snapshotBytes)?> release snapshot + <?=$bytes($storeBytes)?> research database<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache, extracts, reviews and refresh log<?php endif ?>.</p>
 <?php if ($hosted && is_file($home.'/coverage.sqlite')): ?>
 <p><a href="?crawler=1">Historical crawler</a> · <?=$bytes(filesize($home.'/coverage.sqlite'))?> private SQLite database, counted separately. Provisional names are excluded from the totals above.</p>
 <?php endif ?>
@@ -2989,32 +4345,37 @@ th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider
 <section id="appointments">
 <h2>Board appointments by gender</h2>
 <?php
-$rows = appointmentRows($graph,$reviews);
-$dated = array_filter($rows,static fn($r)=>$r['year']!==null);
-$totals = array_count_values(array_column($dated,'gender'));
+$totals=$research->run('SELECT gender,count(*) FROM appointments WHERE year IS NOT NULL GROUP BY gender')->fetchAll(PDO::FETCH_KEY_PAIR);
+$undated=$research->value('SELECT count(*) FROM appointments WHERE year IS NULL');
 ?>
-<p><b><?=count($dated)?> dated appointments</b> · <?=count($rows)-count($dated)?> undated seats excluded</p>
+<p><b><?=array_sum($totals)?> dated appointments</b> · <?=$undated?> undated seats excluded</p>
 <div class="metrics"><?php foreach (GENDER_LABELS as $value=>$label): ?>
 <div><strong><?=$totals[$value] ?? 0?></strong><?=$label?></div>
 <?php endforeach ?></div>
 <p>A director joining two boards counts twice. Repeated reports of the same start count once. Only appointments visible in the sampled rosters are included.</p>
 <small>Unreported means no individual source is recorded. A zero can reflect missing evidence. Open a <a href="?network=1&amp;review=1#appointments">director profile</a> to review a source. Gender does not affect ranking.</small>
 <?php foreach (['year'=>'Year','code'=>'Company'] as $group=>$heading): ?>
-<details class="breakdown"><summary>By <?=strtolower($heading)?></summary>
+<?php
+    $pageKey='group_'.$group;
+    [$groups,$more]=windowRows($research,"SELECT $group name,sum(gender='female') female,sum(gender='male') male,
+        sum(gender='other') other,sum(gender='unknown') unknown FROM appointments WHERE year IS NOT NULL GROUP BY $group ORDER BY $group",[],$pageKey);
+?>
+<details class="breakdown" id="<?=$pageKey?>" <?=isset($_GET[$pageKey])?'open':''?>><summary>By <?=strtolower($heading)?></summary>
 <table><thead><tr><th><?=$heading?></th><?php foreach (GENDER_LABELS as $label): ?><th><?=$label?></th><?php endforeach ?><th>Total</th></tr></thead>
-<tbody><?php foreach (appointmentCounts($dated,$group) as $name=>$counts): ?>
+<tbody><?php foreach ($groups as $counts): $name=$counts["name"]; unset($counts["name"]); ?>
 <tr><th scope="row"><?=e((string)$name)?></th>
 <?php foreach ($counts as $category=>$count): ?><td data-label="<?=GENDER_LABELS[$category]?>"><?=$count?></td><?php endforeach ?>
 <td data-label="Total"><?=array_sum($counts)?></td></tr>
-<?php endforeach ?></tbody></table></details>
+<?php endforeach ?></tbody></table><?php pager($pageKey,$more,$pageKey); ?></details>
 <?php endforeach ?>
-<details class="breakdown"><summary>Review individual appointments</summary>
+<details class="breakdown" id="reviewList" <?=isset($_GET['reviewPage'])?'open':''?>><summary>Review individual appointments</summary>
 <?php
-uasort($rows,static fn($a,$b)=>($b['year']<=>$a['year']) ?: strcmp($a['code'],$b['code']));
+[$rows,$more]=windowRows($research,"SELECT a.*,p.name FROM appointments a JOIN entity p ON p.kind='person' AND p.id=a.id
+    ORDER BY a.year DESC,a.code,a.appointment",[],'reviewPage');
 foreach ($rows as $row): ?>
-<div class="row"><a href="?network=1&amp;review=1&amp;person=<?=rawurlencode($row['id'])?>#appointments"><?=e($graph['people'][$row['id']]['name'])?></a>
+<div class="row"><a href="?network=1&amp;review=1&amp;person=<?=rawurlencode($row['id'])?>#appointments"><?=e($row['name'])?></a>
 <span><?=e($row['code'])?> · <?=e($row['date'] ?: 'Undated')?> · <?=GENDER_LABELS[$row['gender']]?></span></div>
-<?php endforeach ?>
+<?php endforeach; pager('reviewPage',$more,'reviewList'); ?>
 </details>
 <details class="breakdown" open><summary>Reported board composition</summary>
 <p>These company figures cover sitting directors. They cannot establish the gender of new appointees. Each link opens the cited PDF page.</p>
@@ -3035,7 +4396,7 @@ foreach ([
 <?php endforeach ?>
 </details>
 </section>
-<section id="documents"><h2>Source documents</h2>
+<section id="documents"><h2>Bundled source documents</h2><p>Additional evidence is linked on each <a href="?companies=1">company</a> and <a href="?people=1">person</a> profile.</p>
 <p><?=count($boards)?> company pages and <?=count($reports)?> distinct annual reports. A report cited by several companies appears once. The PDF links point to third-party copies that have not been authenticated against issuer originals.</p>
 <?php foreach ($boards as $symbol=>$board): ?>
 <div class="row"><div><b><?=e($board['company'])?></b>
@@ -3058,7 +4419,7 @@ foreach ([
 <tr><th>Issuer websites</th><td>No confirmed public quota.</td><td>One HTML page per company, cached for 1 hour. Conditional requests when supported.</td></tr>
 <tr><th>PDF mirror</th><td>No confirmed raw file quota.</td><td>Three pinned reports, one PDF job at a time, 80 MB per download, 1 second before each transfer.</td></tr>
 <tr><th><a href="https://www.sec.gov/about/developer-resources" rel="noreferrer">SEC EDGAR ↗</a></th><td>10 requests per second per user across machines.</td><td>Optional offline import. One submissions lookup and up to three BHP filings. Wait 1 second before each transfer.</td></tr>
-<tr><th><a href="?crawler=1">IOZ / ASX crawler</a></th><td>No confirmed public quota. Check provider terms before running.</td><td>30 company-years · one transfer per step · 1 s delay · 80 MB per PDF · 450 pages. HTTP 401, 403 or 429 pauses collection for at least 15 minutes.</td></tr>
+<tr><th><a href="?crawler=1">IOZ / ASX crawler</a></th><td>No confirmed public quota. Check provider terms before running.</td><td><?=10*count(PilotSource::DATES)?> company-years · one transfer per step · 1 s delay · 80 MB per PDF · 450 pages. HTTP 401, 403 or 429 pauses collection for at least 15 minutes.</td></tr>
 <tr><th><a href="https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api" rel="noreferrer">GitHub REST ↗</a></th><td>Typically 60 requests per hour per IP without authentication or 5,000 per hour per authenticated user. Secondary limits apply.</td><td>Installer only. Three calls per release check and usually two more to install. 10 MiB per response.</td></tr>
 </tbody></table>
 <p><b>Shared web refresh limits</b></p>
@@ -3070,31 +4431,60 @@ foreach ([
     return;
 }
 if (isset($_GET['network']) || isset($_GET['method'])) {
-    $graph = boardGraph($snapshot, $boards);
-    $companies = $graph['companies'];
-    $people = $graph['people'];
-    $weights = boardWeights($_GET, $companies);
-    $scores = rankBoards($graph, $weights);
-    $defaults = boardWeights([], $companies);
-    $baseline = $weights == $defaults ? $scores : rankBoards($graph, $defaults);
-    uasort($people, static fn($a,$b) => strcasecmp($a['name'],$b['name']));
-    $choice = is_string($_GET['company'] ?? null) && isset($graph['members'][$_GET['company']]) ? $_GET['company'] : '';
-    $list = $choice ? array_intersect_key($people, $graph['members'][$choice]) : $people;
-    // Sort by global rank, retaining alphabetical order for ties.
-    $ids = array_keys($list);
-    usort($ids, static fn($a,$b) => $scores[$a]['place'] <=> $scores[$b]['place']);
-    $id = is_string($_GET['person'] ?? null) && isset($list[$_GET['person']]) ? $_GET['person'] : $ids[0];
-    $person = $list[$id];
-    $incoming = $scores[$id]['incoming'] ?? [];
-    arsort($incoming);
-    $boardCount = count(array_unique(array_column($person['seats'],'code')));
-    $score = $scores[$id];
+    $db=$research;
+    $weights=scenarioWeights($db,$_GET);
+    $scenario=($weights==boardWeights([],[]))?[]:$weights;
+    ResearchRank::select($db,$weights,(bool)$scenario);
+    $peopleCount=$db->value('SELECT count(*) FROM scores');
+    $companyCount=$db->value('SELECT count(DISTINCT company) FROM seat');
+    if (!$peopleCount) {
+        pageStart('Network',$styleNonce);
+        pageNav('network');
+        echo '<h1>Network</h1><p>No board memberships have been recorded.</p>';
+        pageEnd();
+        return;
+    }
+    $choice=(string)$db->value('SELECT company FROM seat WHERE company=? LIMIT 1',[paramText('company')]);
+    $population=" FROM scores s JOIN entity p ON p.kind='person' AND p.id=s.person";
+    $where=$choice!==''?' WHERE s.person IN (SELECT person FROM seat WHERE company=?)':'';
+    $args=$choice!==''?[$choice]:[];
+    $order=' ORDER BY s.place,p.name COLLATE NOCASE,p.id';
+    [$ranked,$moreRanked]=windowRows($db,'SELECT s.person,p.name,s.score'.$population.$where.$order,$args,'ranks');
+    $requested=paramText('person');
+    if (!isset($_GET['person']) && $choice==='' && !isset($_GET['method'])) {
+        // A multi-board example is a more useful starting point than an isolated node.
+        $requested=(string)$db->value('SELECT person FROM term GROUP BY person ORDER BY count(DISTINCT company) DESC,person LIMIT 1');
+    }
+    $score=$db->row('SELECT s.*,p.name'.$population.$where.($where?' AND':' WHERE').' s.person=?',[...$args,$requested]);
+    if (($score===null && $requested!=='') || (paramText('company')!=='' && $choice==='')) {
+        pageStart('Board membership unavailable',$styleNonce);
+        pageNav('network');
+        echo '<h1>Board membership unavailable</h1><p>No board record matches this selection. Search for a name or check the selected ID.</p>';
+        echo '<a href="?people=1">Browse people</a> · <a href="?companies=1">Browse companies</a>';
+        pageEnd();
+        return;
+    }
+    $score??=$db->row('SELECT s.*,p.name'.$population.$where.$order.' LIMIT 1',$args);
+    $id=$score['person'];
+    $baseline=$db->row('SELECT place,score FROM baseline WHERE person=?',[$id]);
+    [$companies,$moreCompanies]=windowRows($db,"SELECT e.id,e.name,(SELECT count(DISTINCT person) FROM seat WHERE company=e.id) seats
+        FROM entity e WHERE kind='company' AND EXISTS(SELECT 1 FROM seat WHERE company=e.id)
+        ORDER BY name COLLATE NOCASE,e.id",[],'issuers');
+    $firstSeat=$db->row(SEAT_QUERY.' WHERE s.person=? ORDER BY s.first,s.sid LIMIT 1',[$id]);
+    $person=['name'=>$score['name'],'seats'=>[$firstSeat]];
+    $ages=$db->run(SEAT_QUERY." WHERE s.person=? AND s.ages<>'[]' ORDER BY s.sid",[$id]);
+    foreach ($ages as $s) foreach (json_decode($s['ages'],true,32,JSON_THROW_ON_ERROR) as $age) {
+        $year=$age['year']??null;
+        $person['ages'][]=$age+['year'=>$year,'company'=>$s['company'],'source'=>$s['source'],
+            'birth_min'=>$year===null?null:$year-$age['age']-1,'birth_max'=>$year===null?null:$year-$age['age']];
+    }
+    $facts=$db->row('SELECT count(DISTINCT company) boards,sum(years) years FROM term WHERE person=?',[$id]);
+    $calendar=$db->value('WITH RECURSIVE years(yr,finish) AS (SELECT start,finish FROM term WHERE person=?
+        UNION SELECT yr+1,finish FROM years WHERE yr<finish) SELECT count(DISTINCT yr) FROM years',[$id]);
+    $peerStats=$db->row('SELECT coalesce(sum(c.size-(t.a=t.b)),0) peers,coalesce(sum((t.shared>1)*(c.size-(t.a=t.b))),0) repeated
+        FROM tie t JOIN cohort c ON c.id=t.b WHERE t.a=?',[$score['cohort']]);
+    [$incoming,$moreIncoming]=contributionRows($db,$id,$weights,isset($_GET['method']));
     $classic = ['network'=>1,'company'=>$choice,'person'=>$id,'flow'=>85] + $weights;
-    ksort($person['years']);
-    usort($person['seats'], static fn($a,$b) => $a['first'] <=> $b['first']);
-    $peers = $graph['edges'][$id] ?? [];
-    $repeated = array_filter($peers, static fn($shared) => count($shared)>1);
-    $scenario = $weights == $defaults ? [] : $weights;
     $link = static fn($code='', $who='', $reset=false) => '?'.e(http_build_query(
         ['network'=>1,'company'=>$code,'person'=>$who] + ($reset ? [] : $scenario)));
     if (isset($_GET['method'])) {
@@ -3110,19 +4500,13 @@ if (isset($_GET['network']) || isset($_GET['method'])) {
         $paper = ($_GET['paper'] ?? '') === 'anatomy' ? 'anatomy' : 'rank';
         [$title,$authors,$publication,$pdf] = $papers[$paper];
         // Keep the application locked down. Only this route can embed the chosen PDF.
-        header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; img-src data:; frame-src $pdf; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+        header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; script-src 'nonce-$styleNonce'; connect-src 'self'; img-src data:; frame-src $pdf; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
         header('Referrer-Policy: no-referrer');
         $method = static fn($who,$paper) => '?'.e(http_build_query(
             ['method'=>1,'person'=>$who,'company'=>$who===$id ? $choice : '','paper'=>$paper]+$scenario));
-        $nodes = [$id];
-        if ($incoming) {
-            $first = array_key_first($incoming);
-            $nodes[] = $first;
-            $others = array_slice($incoming, 1, null, true);
-            $mutual = array_intersect_key($others, $graph['edges'][$first] ?? []);
-            if ($others) $nodes[] = array_key_first($mutual ?: $others);
-        }
-        $priorSum = array_sum(array_column($scores,'points'));
+        $nodes=methodNodes($db,$score,$weights,$incoming);
+        $priorSum=$db->value('SELECT sum(points) FROM scores');
+        $scale=100/$db->value('SELECT max(mass) FROM scores');
         $d = $weights['flow']/100;
         pageStart('How PageRank works',$styleNonce);
 ?>
@@ -3163,11 +4547,15 @@ dd{margin:2px 0 0;font-size:14px;color:#455e62}
 
 <main>
 <section>
-<h1>How PageRank works</h1><a href="#paper">Read the paper ↓</a>
+<h1>How PageRank works</h1>
+<details class="method-note"><summary>From a source record to a score</summary>
+<p><a href="<?=e(profileUrl('person',$id))?>"><?=e($person['name'])?></a> appears at <?=e($person['seats'][0]['company'])?> · <?=e(observation($person['seats'][0]))?>. People on the same roster are linked. Each link carries part of the model score in the calculation below.</p>
+<p>Cross-company matches require identity review. A common name alone is insufficient. Companies in the same group count separately, and missing observations do not establish a departure. The model estimates calendar years from the reported start, counting only the observation year for an unknown start.</p>
+<a href="?evidence=1">Check coverage and limitations →</a></details><a href="#paper">Read the paper ↓</a>
 <p class="lead">Board service gives each person a starting share. Directors pass part of that share to the people they served with. Each round includes what their colleagues received in the previous round.</p>
 <div class="fig">
 <div class="map">
-<div><small>Selected director · Rank <?=$score['place']?> of <?=count($people)?></small><h2><?=e($person['name'])?></h2></div>
+<div><small>Selected director · Rank <?=$score['place']?> of <?=$peopleCount?></small><h2><?=e($person['name'])?></h2></div>
 <div class="mesh">
 <svg viewBox="0 0 500 410" aria-label="Points passed in each direction during the final PageRank round" role="img">
 <defs>
@@ -3182,16 +4570,18 @@ foreach ([
     [2,0, [[438,301,322,103],[263,103,375,301]]],
     [1,2, [[179,331,321,331],[321,383,179,383]]],
 ] as [$a,$b,$lanes]):
-    if (!isset($nodes[$b],$nodes[$a],$graph['edges'][$nodes[$a]][$nodes[$b]])) continue;
+    if (!isset($nodes[$b],$nodes[$a])) continue;
+    $shared=$db->value('SELECT shared FROM tie WHERE a=? AND b=?',[$nodes[$a]['cohort'],$nodes[$b]['cohort']]);
+    if (!$shared) continue;
     foreach ($lanes as $dir=>[$x1,$y1,$x2,$y2]):
         $from = $nodes[$dir ? $b : $a];
         $to = $nodes[$dir ? $a : $b];
-        $value = number_format($scores[$to]['incoming'][$from],2);
+        $value = number_format($scale*$d*$from['previous']*(1+($shared-1)*$weights['repeat']/100)/$from['degree'],2);
         $colour = $dir ? '#ffcf95' : '#c7f1ae';
         $x = ($x1+$x2)/2; $y = ($y1+$y2)/2;
 ?>
 <g class="lane">
-<title><?=e($people[$from]['name'])?> to <?=e($people[$to]['name'])?> · <?=$value?> points</title>
+<title><?=e($from['name'])?> to <?=e($to['name'])?> · <?=$value?> points</title>
 <line x1="<?=$x1?>" y1="<?=$y1?>" x2="<?=$x2?>" y2="<?=$y2?>" stroke="<?=$colour?>" stroke-width="3" marker-end="url(#tip<?=$dir?>)"/>
 <rect x="<?=$x-32?>" y="<?=$y-16?>" width="64" height="32" rx="10" fill="#113c40" stroke="<?=$colour?>"/>
 <text x="<?=$x?>" y="<?=$y+7?>" fill="<?=$colour?>" font-size="19" font-weight="600" text-anchor="middle"><?=$value?></text>
@@ -3199,11 +4589,11 @@ foreach ([
 <?php endforeach; endforeach ?>
 </svg>
 <?php foreach ($nodes as $n=>$node): ?>
-<a class="node n<?=$n?>" href="<?=$method($node,$paper)?>"><?=e($people[$node]['name'])?><b><?=number_format($scores[$node]['score'],1)?></b></a>
+<a class="node n<?=$n?>" href="<?=$method($node['person'],$paper)?>"><?=e($node['name'])?><b><?=number_format($node['score'],1)?></b></a>
 <?php endforeach ?>
 </div>
 <div><small>Service <?=number_format($score['service'],1)?> · Network <?=number_format($score['network'],1)?></small>
-<p>Each arrow shows points sent to the person it points to. The boxes show overall scores. Select a colleague to explore their links. This sample shows <?=count($nodes)-1?> of <?=count($incoming)?> colleagues, with shared ties where available.</p></div>
+<p>Each arrow shows points sent to the person it points to. The boxes show overall scores. Select a colleague to explore their links. This sample shows <?=count($nodes)-1?> of <?=$peerStats['peers']?> colleagues, with shared ties where available.</p></div>
 </div>
 <div class="inputs"><small>Applied weights</small>
 <dl><dt>Network share <b>d = <?=$weights['flow']?>%</b></dt><dd>How much of each round comes from colleagues. The remaining <?=round(100-$weights['flow'],2)?>% comes from service.</dd>
@@ -3211,7 +4601,7 @@ foreach ([
 <dt>CEO transition <b>c = <?=$weights['ceo']?>%</b></dt><dd>Recognises a documented change from director to CEO once, in the year of the move.</dd>
 <dt>Repeat ties <b>r = <?=$weights['repeat']?>%</b></dt><dd>Each additional shared company strengthens the link between two people.</dd>
 <dt>Company weight <b>w<sub>b</sub></b></dt><dd>Scales service at company b. These multipliers reflect your assumptions about company importance.</dd></dl>
-<div class="key"><?php foreach ($companies as $code=>$company): ?><span title="<?=e($company)?>"><?=e($code)?> <?=$weights['w'][$code]?>×</span><?php endforeach ?></div>
+<div class="key"><?php foreach ($weights['w'] as $code=>$weight): ?><span><?=e((string)$code)?> <?=$weight?>×</span><?php endforeach ?><span>Other companies 1×</span></div>
 <p class="help"><a href="<?=$link($choice,$id)?>#weights">Adjust weights in the network ↗</a></p></div>
 </div>
 </section>
@@ -3309,10 +4699,12 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 @media(max-width:640px){.multipliers-grid{grid-template-columns:1fr}.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px}.controls label{min-width:0}.controls a{padding:0}.controls button{padding:11px 6px}.intro{margin:12px 0}aside{padding:12px}.score strong{font-size:32px}}
 <?php pageNav('network',['company'=>$choice,'person'=>$id]+$scenario); ?>
 
-<div class="intro"><div><h1>Board network</h1>
-<p><?=count($companies)?> companies · <?=count($people)?> people · 2024 reports and dated snapshots · Partial coverage</p></div>
+<div class="intro"><div><h1>Follow the connections.</h1>
+<p><?=$companyCount?> companies · <?=$peopleCount?> people · Board observations · Partial coverage</p></div>
 <span class="adjust">Highest score = 100 · Scores rescale on each run</span></div>
-<aside id="weights">
+<?php networkMap($db,$id,$scenario,$choice); ?>
+<details id="weights" <?=$scenario || isset($_GET['issuers'])?'open':''?>><summary>Scoring settings · <?=$weights['flow']?>% network share · <?=$weights['tenure']?>% tenure bonus</summary>
+<p>Company filters preserve global ranking. Scores are relative to the highest score in this partial dataset.</p>
 <form method="get">
 <input type="hidden" name="network" value="1"><input type="hidden" name="company" value="<?=e($choice)?>"><input type="hidden" name="person" value="<?=e($id)?>">
 <div class="controls">
@@ -3320,15 +4712,17 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <label>Tenure bonus (%)<input name="tenure" type="number" required step="any" min="0" max="50" value="<?=$weights['tenure']?>"></label>
 <label>CEO transition (%)<input name="ceo" type="number" required step="any" min="0" max="200" value="<?=$weights['ceo']?>"></label>
 <label>Repeat ties (%)<input name="repeat" type="number" required step="any" min="0" max="300" value="<?=$weights['repeat']?>"></label>
-<button>Recalculate</button><a href="<?=$link($choice,$id,true)?>">Reset</a>
+<button>Apply settings</button><a href="<?=$link($choice,$id,true)?>">Reset</a>
 </div>
-<details class="multipliers" <?=$scenario ? 'open' : ''?>>
-<summary>Company weights · <?=$weights['w'] != $defaults['w'] ? 'Custom scenario' : 'All equal at 1×'?></summary>
+<details class="multipliers" <?=$scenario || isset($_GET['issuers']) ? 'open' : ''?>>
+<summary>Company weights · <?=$weights['w'] ? 'Custom scenario' : 'All equal at 1×'?></summary>
 <p>Set 0.25× to 5× per company. These are your assumptions about relative importance. We have no comparable historical market values for this sample.</p>
 <div class="multipliers-grid">
-<?php foreach ($companies as $code => $company): ?>
-<label><?=e($company)?> <input type="number" required step="any" name="w[<?=e($code)?>]" min="0.25" max="5" value="<?=$weights['w'][$code]?>"></label>
-<?php endforeach ?></div></details>
+<?php foreach (array_diff_key($weights['w'],array_flip(array_column($companies,'id'))) as $code=>$weight): ?>
+<input type="hidden" name="w[<?=e((string)$code)?>]" value="<?=$weight?>">
+<?php endforeach; foreach ($companies as $company): $code=$company['id']; ?>
+<label><?=e($company['name'])?> <input type="number" required step="any" name="w[<?=e($code)?>]" min="0.25" max="5" value="<?=$weights['w'][$code]??1?>"></label>
+<?php endforeach ?></div><?php pager('issuers',$moreCompanies,'weights'); ?></details>
 </form>
 <details><summary>How the score works</summary>
 <p><a href="?<?=e(http_build_query($classic))?>">Try the classic 85% PageRank damping factor</a> with your applied weights. The default here is 35% to give more weight to documented service.</p>
@@ -3338,36 +4732,41 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <p>Network share controls how much score flows between fellow directors at each step. A pair gets one link for their first shared company and the repeat percentage for each additional company. Set network share to zero for service alone. Scores settle after <?=$score['iterations']?> iterations in this scenario.</p>
 <p>The top score is 100. Company filters keep the global ranking. Bookmark the URL after recalculating to retain your weights. Scores reflect the records available and cannot establish personal power or favouritism.</p>
 </details>
-</aside>
+</details>
+<h2 class="model" id="ranked">Relative model score</h2>
 <main>
 <nav aria-label="Companies"><h3>Companies</h3>
-<a class="line" href="<?=$link()?>" aria-current="<?=$choice===''?'true':'false'?>">All companies <b><?=count($people)?></b></a>
-<?php foreach ($companies as $code => $company): ?>
-<a class="line" href="<?=$link($code)?>" aria-current="<?=$choice===$code?'true':'false'?>"><?=e($company)?> <b><?=count($graph['members'][$code])?></b></a>
-<?php endforeach ?></nav>
+<a class="line" href="<?=$link()?>" aria-current="<?=$choice===''?'true':'false'?>">All companies <b><?=$peopleCount?></b></a>
+<?php foreach ($companies as $c): ?>
+<a class="line" href="<?=$link($c['id'])?>" aria-current="<?=$choice===$c['id']?'true':'false'?>"><?=e($c['name'])?> <b><?=$c['seats']?></b></a>
+<?php endforeach; pager('issuers',$moreCompanies,'ranked'); ?></nav>
 <nav aria-label="People"><h3>People · score</h3>
-<?php foreach ($ids as $key): ?>
-<a class="line" href="<?=$link($choice,$key)?>#profile" aria-current="<?=$id===$key?'true':'false'?>"><span><?=e($people[$key]['name'])?></span> <b><?=number_format($scores[$key]['score'],1)?></b></a>
-<?php endforeach ?></nav>
+<?php foreach ($ranked as $r): ?>
+<a class="line" href="<?=$link($choice,$r['person'])?>#profile" aria-current="<?=$id===$r['person']?'true':'false'?>"><span><?=e($r['name'])?></span> <b><?=number_format($r['score'],1)?></b></a>
+<?php endforeach; pager('ranks',$moreRanked,'ranked'); ?></nav>
 <article id="profile">
-<div class="score"><div><small>RANK <?=$score['place']?> OF <?=count($people)?></small><h2><?=e($person['name'])?></h2></div><strong><?=number_format($score['score'],1)?></strong></div>
+<div class="score"><div><small>RANK <?=$score['place']?> OF <?=$peopleCount?></small><h2><?=e($person['name'])?></h2></div><strong><?=number_format($score['score'],1)?></strong></div>
 <div class="split"><span>Service <b><?=number_format($score['service'],1)?></b></span><span>Network <b><?=number_format($score['network'],1)?></b></span></div>
-<details class="contributions"><summary>Network contributions · <?=$score['iterations']?> iterations</summary>
+<details id="contributions" class="contributions" <?=isset($_GET['contributions'])?'open':''?>><summary>Network contributions · <?=$score['iterations']?> iterations</summary>
 <p>Each row shows points received from a colleague and points passed back in the final calculation. Received points add up to the network component before rounding.</p>
-<?php foreach ($incoming as $peer => $amount): ?>
-<div class="peer"><a href="<?=$link('', $peer)?>#profile"><?=e($people[$peer]['name'])?></a><span>In <?=number_format($amount,2)?> · Out <?=number_format($scores[$peer]['incoming'][$id],2)?></span></div>
-<?php endforeach ?>
+<?php foreach ($incoming as $peer): ?>
+<div class="peer"><a href="<?=$link('', $peer['person'])?>#profile"><?=e($peer['name'])?></a><span>In <?=number_format($peer['received'],2)?> · Out <?=number_format($peer['sent'],2)?></span></div>
+<?php endforeach; pager('contributions',$moreIncoming,'contributions'); ?>
 <?php if (!$incoming): ?><p>No shared board records.</p><?php endif ?>
 </details>
-<?php if ($scenario): ?><p>Default rank <?=$baseline[$id]['place']?> · Default score <?=number_format($baseline[$id]['score'],1)?> · Rank and score can move in different directions as the leader changes.</p><?php endif ?>
-<div class="facts"><?=count($person['years'])?> calendar <?=count($person['years'])===1?'year':'years'?> · <?=$boardCount?> board<?=$boardCount===1?'':'s'?> · <?=count($peers)?> fellow directors</div>
-<p><?=array_sum(array_map('count', $person['years']))?> board-years · <?=count($repeated)?> repeated connections across companies</p>
+<?php if ($scenario): ?><p>Default rank <?=$baseline['place']?> · Default score <?=number_format($baseline['score'],1)?> · Rank and score can move in different directions as the leader changes.</p><?php endif ?>
+<div class="facts"><?=$calendar?> calendar <?=$calendar===1?'year':'years'?> · <?=$facts['boards']?> board<?=$facts['boards']===1?'':'s'?> · <?=$peerStats['peers']?> fellow directors</div>
+<p><?=$facts['years']?> board-years · <?=$peerStats['repeated']?> repeated connections across companies</p>
 <?php if (empty($person['seats'][0]['appointed'])): ?><p class="warning">Snapshot only. The appointment date is unknown, so only the observation year counts.</p><?php endif ?>
-<details id="appointments" <?=isset($_GET['saved']) || isset($_GET['review'])?'open':''?>>
-<summary>Appointee gender · <?=count($person['seats'])?> seat records</summary>
+<details id="appointments" <?=isset($_GET['saved']) || isset($_GET['review']) || isset($_GET['reviews'])?'open':''?>>
+<summary>Appointee gender · <?=$db->value('SELECT count(*) FROM seat WHERE person=?',[$id])?> seat records</summary>
 <?php if (isset($_GET['saved'])): ?><p role="status">Review saved.</p><?php endif ?>
 <p>Record only what a public source explicitly states for this appointee. Leave uncertain records unreported. This field has no effect on PageRank.</p>
-<?php foreach (appointmentRows($graph,$reviews) as $key=>$row): if ($row['id']!==(string)$id) continue; ?>
+<?php
+[$appointments,$moreReviews]=windowRows($db,"SELECT s.appointment,s.appointed date,c.name company,coalesce(r.gender,'unknown') gender,coalesce(r.source,'') source
+    FROM seat s JOIN entity c ON c.kind='company' AND c.id=s.company LEFT JOIN review r USING(appointment)
+    WHERE s.person=? GROUP BY s.appointment ORDER BY min(s.sid)",[$id],'reviews');
+foreach ($appointments as $row): $key=$row['appointment']; ?>
 <p><b><?=e($row['company'])?></b> · <?=e($row['date'] ?: 'Start unknown')?> · <?=GENDER_LABELS[$row['gender']]?>
 <?php if ($row['source']): ?><a href="<?=e($row['source'])?>" rel="noreferrer" target="_blank">Evidence ↗</a><?php endif ?></p>
 <?php if ($hosted): ?>
@@ -3380,7 +4779,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <label>Public HTTPS source · required for a reported value<input type="url" name="source" placeholder="https://" maxlength="1500" value="<?=e($row['source'])?>"></label>
 <button>Save review</button>
 </form>
-<?php endif; endforeach ?>
+<?php endif; endforeach; pager('reviews',$moreReviews,'appointments'); ?>
 <p><a href="?stats=1#appointments">View appointment totals →</a></p>
 </details>
 <?php if (!empty($person['ages'])): ?>
@@ -3391,25 +4790,7 @@ a.line b{font-variant-numeric:tabular-nums}main{grid-template-columns:1fr 1.16fr
 <?php endforeach ?>
 <p>Age is excluded from the ranking. Education dates require separate evidence.</p></details>
 <?php endif ?>
-<?php foreach ($person['promotions'] ?? [] as $code => $event): ?>
-<p class="promotion"><strong>Director to CEO · <?=e($companies[$code])?></strong><br>
-Director from <?=e($event['appointed'])?> → CEO from <?=e($event['ceo'])?><br>
-+<?=number_format($score['awards'][$code],2)?> service points in <?=$event['year']?> · <a href="<?=e($event['source'])?>">Appointment evidence ↗</a></p>
-<?php endforeach ?>
-<details class="points"><summary><?=number_format($score['points'],2)?> weighted service points · View by year</summary>
-<?php foreach ($score['years'] as $year => $seats): ?>
-<div class="year"><b><?=$year?></b> <?php foreach ($seats as $code => $points): ?><span><?=e($companies[$code])?> +<?=number_format($points,2)?></span><?php endforeach ?></div>
-<?php endforeach ?>
-<p>Service points set the initial share before network calculations and scaling.</p></details>
-<?php foreach ($person['seats'] as $seat): ?>
-<section><strong><?=e($seat['company'])?></strong> · <?=e($seat['role'])?>
-<p><?=$seat['appointed'] ? 'Appointed '.e($seat['appointed']).' · Listed in ' : 'Start unknown · Observed on '?><a href="<?=e($seat['source'])?>"><?=e($seat['roster'])?> ↗</a>
-<?php if ($seat['note']): ?><br><?=e($seat['note'])?><?php endif ?></p>
-<div class="links">
-<?php foreach ($graph['rosters'][$seat['code']][$seat['roster']] as $peer => $_): if ($peer === $id) continue; ?>
-<a href="<?=$link($seat['code'],$peer)?>#profile"><?=e($people[$peer]['name'])?><?=isset($repeated[$peer])?' · '.count($repeated[$peer]).' boards':''?></a>
-<?php endforeach ?></div></section>
-<?php endforeach ?>
+<?php serviceHistory($db,$id,$weights,$score); ?>
 </article></main>
 <footer>Macquarie Group coverage includes only shared directors named in the Bank report. The two entities count separately. Partial calendar years count once per board from the reported appointment through the roster year. Company secretaries without a board seat are excluded. Names link only when a roster shows co-service. Cross-company identities require verification. Coverage is incomplete.</footer>
 <?php pageEnd(); ?>
@@ -3505,7 +4886,7 @@ unset($boards);
 
 $path = __DIR__.'/profiles.json';
 $profiles = json_decode(file_get_contents(is_file($path) ? $path : __DIR__.'/../snapshot.json'), true, 512, JSON_THROW_ON_ERROR);
-$profiles = array_filter($profiles, fn($p) => !isset($p['ticker']) && empty($p['network_only']));
+$profiles = array_filter($profiles, fn($p) => !isset($p['board']) && empty($p['network_only']));
 if ($hosted) {
     foreach (REPORTS as $code=>[$companyName]) {
         $saved = savedReport($home,$code);

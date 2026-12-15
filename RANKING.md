@@ -1,6 +1,6 @@
 # Board network scoring, version 2
 
-Open **Board network** from the cards, or use `?network=1&person=michelle-hinchliffe`. Choose a person, adjust the weights and press **Recalculate**. Bookmark the resulting URL to preserve the assumptions. **Reset** restores the defaults. A later data refresh may change results for the same URL.
+Open **Board network** from the cards, or use `?network=1&person=michelle-hinchliffe`. Choose a person, adjust the weights and press **Apply settings**. Bookmark the resulting URL to preserve the assumptions. **Reset** restores the defaults. A later data refresh may change results for the same URL.
 
 ## Evidence and identity
 
@@ -8,7 +8,9 @@ The release snapshot contains company and person IDs, roles, appointment dates, 
 
 Keep IDs stable across reports. Assign the same person ID across companies only after identity review. The BHP and Macquarie Bank biographies on PDF pages 103 and 32 corroborate Michelle Hinchliffe's service on both boards. Unreviewed live names are keyed by issuer and name and may split a person's history. The two live issuer pages provide snapshots only. The refresh replaces the last saved view, so it cannot reconstruct historical departures.
 
-The in-memory model builds four indexes from this evidence.
+The directory uses [the SQLite catalogue](RESEARCH.md). It groups people with identical roster sets, counts distinct shared companies between groups, and subtracts each recipient’s self-contribution. Individual service histories and mass remain separate. Default scores are indexed when the evidence changes. A custom scenario uses temporary tables. Directory filters and page boundaries do not restrict the population. Explicit non-board relationships do not affect the model.
+
+The reference implementation, retained for regression checks and the separate pilot, builds four in-memory indexes.
 
 - People → appointments and distinct company IDs by calendar year
 - Companies → member IDs

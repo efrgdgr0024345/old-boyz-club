@@ -2,9 +2,13 @@
 
 **[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md) · [Lessons learnt on the cPanel host](LESSONS-LEARNT.md)
 
+## Research directory
+
+Use [the catalogue and import guide](RESEARCH.md) to add people, companies, dated board memberships and other evidence-backed relationships. The research graph can grow independently of the seven-company release sample and the IOZ collection pilot. Use the CLI for private imports. Never put an import file or database in `public/`.
+
 ## Automatic collection pilot
 
-After installing or updating via `loader.php`, sign in and open **Crawler → Start collection**. No company selection or API key is needed. The pilot ranks ASX equities by the value of holdings in BlackRock’s IOZ fund on the last trading day of 2023, 2024 and 2025. These are ten holdings per year, a proxy for size that can differ from the full market-cap ranking. Confirm your rights to use the sources before collection.
+After installing or updating via `loader.php`, sign in and open **Crawler → Start collection**. No company selection or API key is needed. The pilot ranks ASX equities by the value of holdings in BlackRock’s IOZ fund on the last trading day of each configured year from 2010 through 2025. These are ten holdings per year, a proxy for size that can differ from the full market-cap ranking. Confirm your rights to use the sources before collection.
 
 Select a company and year for the original holdings, ASX search, report link, PDF page, provisional names or a specific gap. **Gaps only** filters affected issuers. **Export JSON** includes past failures, including resolved ones. An attendance table can be incomplete or include retiring directors. The crawler’s private database starts empty. The existing Board network and cards use separate data.
 
@@ -16,7 +20,7 @@ Keep the page open while signed in or configure this cron entry under the same h
 * * * * * php /path/to/loader.php --crawl
 ```
 
-Both PHP environments need PDO SQLite, DOM and cURL. For extraction, enable proc_open and install Poppler pdftotext in /usr/bin or /usr/local/bin. Allow HTTPS to www.blackrock.com, www.asx.com.au and announcements.asx.com.au. Without Poppler, document links are still collected. A function saved on the signed-in Host page can read one approved ASX PDF when this server has no pdftotext. It returns the attendance pages only. The run is bounded to these three years. Review [source limits](API-PLAN.md) before scaling.
+Both PHP environments need PDO SQLite, DOM and cURL. For extraction, enable proc_open and install Poppler pdftotext in /usr/bin or /usr/local/bin. Allow HTTPS to www.blackrock.com, www.asx.com.au and announcements.asx.com.au. Without Poppler, document links are still collected. A function saved on the signed-in Host page can read one approved ASX PDF when this server has no pdftotext. It returns the attendance pages only. The run is bounded to the dates in `PilotSource::DATES`. Review [source limits](API-PLAN.md) before scaling.
 
 ## Reviewed documents and board cards
 
@@ -30,9 +34,9 @@ Open **[Stats & sources](stats.png)** at `loader.php?stats=1` for coverage, stor
 
 Open **Stats → Appointments → Review individual appointments**. Select a director and expand **Appointee gender**. In the signed-in directory, choose Female, Male or Other only if a public source explicitly reports it for the appointee, paste the HTTPS evidence link and save. Use Unreported to clear a review. The URL is a citation entered by the reviewer. The app does not verify the wording or infer gender from names, titles, photographs or aggregate figures.
 
-Stats groups dated appointments by company and start year. The same person, issuer and reported appointment date count once. Dates at different levels of precision need reconciliation before importing new records. Undated live seats are reviewable but excluded from appointment counts. The private `appointment-reviews.json` survives updates. Reviews apply only to matching records in the current dataset and never enter PageRank. Corporate disclosures under **Reported board composition** are a separate, manually reviewed sample from the linked 2024 reports.
+Stats groups dated appointments by company and start year. The same person, issuer and reported appointment date count once. Dates at different levels of precision need reconciliation before importing new records. Undated live seats are reviewable but excluded from appointment counts. The private research database retains reviews across updates and imports legacy `appointment-reviews.json` on first creation. Reviews apply only to matching records in the current dataset and never enter PageRank. Corporate disclosures under **Reported board composition** are a separate, manually reviewed sample from the linked 2024 reports.
 
-Open **Board network** to explore seven companies. Choose a person to see annual service, board colleagues, source documents and a relative score. Adjust company weights, tenure, CEO transition bonus, network share and repeat ties, then **Recalculate**. See [how scoring works and what the data covers](RANKING.md).
+Open **Network** to explore all companies with recorded seats. Choose a person to see annual service, board colleagues, source documents and a relative score. Adjust company weights, tenure, CEO transition bonus, network share and repeat ties, then **Apply settings**. See [how scoring works and what the data covers](RANKING.md).
 
 A verified director-to-CEO transition contributes to the PageRank calculation. Expand **Network contributions** to trace incoming and outgoing points. **Reported age** shows sourced age observations where available. Select Shemara Wikramanayake to see the 2018 Macquarie Group example. The Group roster is partial and overlaps with Macquarie Bank.
 
@@ -54,18 +58,18 @@ Open **2024 archive** to search 29 historical leadership profiles from the 2024 
 
 ## Install behind a PIN
 
-Upload **only loader.php** to a dedicated writable HTTPS directory. Restrict access during setup because the first visitor can claim the PIN. Use PHP 8.2–8.5 with curl, zip, mbstring, session, tokenizer and sodium. Allow outbound HTTPS to api.github.com and codeload.github.com, private temporary storage and a writable account directory outside the web root. For private repositories set OBC_GITHUB_TOKEN on the server with read access to contents and checks.
+Upload **only loader.php** to a dedicated writable HTTPS directory. Restrict access during setup because the first visitor can claim the PIN. Use PHP 8.2–8.5 with curl, zip, mbstring, session, tokenizer, sodium and PDO SQLite (SQLite 3.33 or later). Allow outbound HTTPS to api.github.com and codeload.github.com, private temporary storage and a writable account directory outside the web root. For private repositories set OBC_GITHUB_TOKEN on the server with read access to contents and checks.
 
 1. Open loader.php, choose and confirm a 6–12 digit PIN, then sign in separately. Five failures block attempts in the current ten-minute window. Sessions last 30 minutes.
 2. Choose **Check GitHub**. The default channel is main. GitHub Actions must be enabled and the board-directory check must pass for the selected commit.
 3. Review the commit and choose **Install this checked commit** within ten minutes. The installer verifies SHA-256 checksums, archives the previous loader and replaces loader.php when its checksum changes. Keep the hidden .obc-*.php markers and private .obc-* directory together when backing up. The PIN hash moves from temporary storage to private storage during the first GitHub check.
 4. Use **Updates** in the directory or open `loader.php?installer=1` to repeat the check. Use **Lock** to reach the sign-out screen. Use **Host** (`loader.php?host=1`) while signed in for a copyable report of the PHP version, extensions, disabled functions, Poppler and outbound HTTPS. The report does not include the PIN, the GitHub token or the signing key.
 
-The hosted directory starts from the release snapshot and prefers newer saved boards. Local imports stay in the development checkout. The shared page header, navigation, design rules and progress UI live in `src/layout.php`. Edit `src/directory.php` for page content, `src/documents.php` for hosted processing and `reports.php` for shared PDF parsers. Keep only public/ web-accessible in development. The standalone release bundles those sources to stay compatible with existing loaders. Run `php build.php` then `php manifest.php > release-manifest.json` and commit both generated files alongside source changes. Regenerate the manifest after any loader or snapshot change. Run `python3 test-loader.py` for an isolated installation and self-update test with simulated GitHub responses.
+The hosted directory starts from the release snapshot and prefers newer saved boards. Local imports stay in the development checkout. The shared header, navigation and progress UI live in `src/layout.php`. The build embeds `src/ui.css` and `src/ui.js` into that layout. The overview, directories, profiles, evidence panels and membership map live in `src/research.php`. Edit `src/directory.php` for page content, `src/documents.php` for hosted processing and `reports.php` for shared PDF parsers. Keep only public/ web-accessible in development. The standalone release bundles those sources to stay compatible with existing loaders. Run `php build.php` then `php manifest.php > release-manifest.json` and commit both generated files alongside source changes. Regenerate the manifest after any loader or snapshot change. Run `python3 test-loader.py` for an isolated installation and self-update test with simulated GitHub responses.
 
 ## Browse locally without a PIN
 
-With PHP 8.2 or later, run this from the project root and open the displayed address locally.
+With PHP 8.2 or later, mbstring, PDO SQLite (SQLite 3.33 or later) and a writable local `data/` directory, run this from the project root and open the displayed address locally.
 
 ```sh
 php -S 127.0.0.1:8041 -t public

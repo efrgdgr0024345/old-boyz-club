@@ -82,6 +82,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
     $state=$db?->state() ?? 'idle';
     $until=$db ? (int)$db->sql('SELECT pause_until FROM run')->fetchColumn() : 0;
     $years=array_keys(PilotSource::DATES);
+    $target=count($years)*10;
     $matrix=$rankings=$issuers=$missing=[];
     $found=$gaps=$listed=0;
     $next=null;
@@ -170,22 +171,23 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php pageNav('crawler'); ?>
 <main id="coverage">
 <div class="crawl-top"><div><h1>Board coverage</h1>
-<p>ASX pilot · Top 10 year-end IOZ equity holdings · 2010–2025</p></div>
+<p>ASX pilot · Top 10 year-end IOZ equity holdings · <?=min($years)?>–<?=max($years)?></p></div>
 <?php if ($db): ?>
 <form method="post" class="c-action"><a href="?crawler=1&amp;export=1">Export JSON</a><input type="hidden" name="csrf" value="<?=e($csrf)?>">
-<?php if ($until>time()): ?><span>On hold</span><?php elseif ($running): ?><button name="task" value="pause">Pause</button>
+<?php if ($until>time()): ?><span>On hold</span><?php elseif ($running): ?><button name="task" value="pause">Pause after current transfer</button>
 <?php else: ?>
 <?php if ($gaps): ?><button class="secondary" name="task" value="retry">Retry gaps</button><?php endif ?>
 <?php if ($state!=='finished'): ?><button name="task" value="start"><?=$state==='idle'?'Start collection':'Resume'?></button><?php endif ?>
 <?php endif ?></form>
 <?php endif ?></div>
+<p class="callout">Fund holdings are a size proxy. These provisional results stay separate from the research directory. Export JSON includes the entire run and failure history, even with Gaps only selected.</p>
 <div class="c-stats">
-<?php foreach (['Ranked slots'=>$listed,'Tables found'=>$found,'Missing evidence'=>$gaps,'Awaiting work'=>30-$found-$gaps] as $label=>$number): ?>
-<div class="c-stat"><b><?=$number?><?=$label==='Ranked slots'?'<em> / 30</em>':''?></b><?=$label?></div>
+<?php foreach (['Ranked slots'=>$listed,'Tables found'=>$found,'Missing evidence'=>$gaps,'Awaiting work'=>$target-$found-$gaps] as $label=>$number): ?>
+<div class="c-stat"><b><?=$number?><?=$label==='Ranked slots'?'<em> / '.$target.'</em>':''?></b><?=$label?></div>
 <?php endforeach ?>
-<div class="c-job" role="status"><strong><?=e($state)?> · <?=$found+$gaps?> of 30 resolved or flagged</strong>
+<div class="c-job" role="status"><strong><?=e($state)?> · <?=$found+$gaps?> of <?=$target?> resolved or flagged</strong>
 <span id="task"><?=e($state==='idle'?'Ready to discover companies':($state==='finished'?($gaps?'Review open gaps':'All tables located'):($activity ?: 'Checking queue')))?></span>
-<progress max="30" value="<?=$found+$gaps?>" aria-label="Company-years checked"></progress></div>
+<progress max="<?=$target?>" value="<?=$found+$gaps?>" aria-label="Company-years checked"></progress></div>
 </div>
 <?php if (!$db): ?><p class="c-warning"><?=$home?'Enable PHP pdo_sqlite to store crawl results.':'Use the signed-in loader to start collection.'?></p><?php endif ?>
 <?php if ($db && !pdfReader()): ?><p class="c-warning"><?=RemoteRead::configured($home) ? 'This server has no Poppler pdftotext. The configured function reads one approved annual report at a time and returns the attendance pages. A page that does not match stays a gap.' : 'PDF links can still be collected. Reading names out of a new annual report needs Poppler pdftotext, which this host does not have. The link is kept and the step is recorded as a gap.'?></p><?php endif ?>
@@ -197,7 +199,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <div class="c-layout" id="matrix"><section class="c-panel">
 <div class="c-flex"><h2>Company years</h2><div class="c-tabs"><a href="?crawler=1" aria-current="<?=$onlyGaps?'false':'true'?>">All</a><a href="?crawler=1&amp;gaps=1" aria-current="<?=$onlyGaps?'true':'false'?>">Gaps only</a></div></div>
 <div class="c-key"><span class="ok">Names found</span><span class="gap">Gap</span><span>Pending</span> <b>—</b> Outside top 10</div>
-<table class="matrix"><thead><tr><th>Company</th><?php foreach ($years as $y): ?><th><?=$y?></th><?php endforeach ?></tr></thead>
+<div class="matrix-wrap" tabindex="0" role="region" aria-label="Company years"><table class="matrix"><thead><tr><th>Company</th><?php foreach ($years as $y): ?><th><?=$y?></th><?php endforeach ?></tr></thead>
 <tbody>
 <?php foreach ($visible as $code=>$name): ?>
 <tr<?=$selected===$code?' data-selected':''?>><th scope="row"><a href="<?=$link($code,0)?>"><?=e($code)?><small title="<?=e($name)?>"><?=e($name)?></small></a></th>
@@ -210,7 +212,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php endif ?></td>
 <?php endforeach ?></tr>
 <?php endforeach ?>
-</tbody></table>
+</tbody></table></div>
 <?php if (!$visible): ?><p class="c-note"><?=$onlyGaps?'No company-specific gaps recorded. Unresolved years appear above.':'The crawler starts with dated holdings, then looks for each issuer’s annual report. Each company will appear here as its ranking is confirmed.'?></p><?php endif ?>
 <p class="c-muted">Select a year to see its source and evidence. # is the fund holding rank. Unknown means the year has no verified list.</p>
 </section>

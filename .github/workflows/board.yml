@@ -13,6 +13,8 @@ jobs:
         run: php build.php && git diff --exit-code -- public/index.php && php manifest.php | diff release-manifest.json -
       - name: Network test
         run: php test-network.php
+      - name: Research catalogue
+        run: php test-research.php && python3 test-scale.py
       - name: Cache test
         run: php test-cache.php
       - name: Crawler test

@@ -79,18 +79,19 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
     }
     if (is_string($home) && $home !== '' && is_string($csrf)) {
         $on = RemoteRead::configured($home);
-        echo '<form class="sheet" method="post" action="?host=1"><h2>Attendance reader</h2>';
+        echo '<details class="sheet"><summary>Attendance reader</summary><form method="post" action="?host=1">';
         echo '<p>'.($on ? 'A function is configured. It is used only when this server has no pdftotext.' : 'No function is configured.').' Paste the DigitalOcean action address, its API token and the reader secret. The token stays in the private directory.</p>';
         echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
         echo '<p><label class="field">Action address<br><input name="api" required pattern="https://faas-[a-z0-9-]+\\.doserverless\\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}" autocomplete="off"></label></p>';
-        echo '<p><label class="field">API token<br><input name="token" required autocomplete="off"></label></p>';
-        echo '<p><label class="field">Reader secret<br><input name="secret" required pattern="[A-Za-z0-9]{16,80}" autocomplete="off"></label></p>';
+        echo '<p><label class="field">API token<br><input type="password" name="token" required autocomplete="off"></label></p>';
+        echo '<p><label class="field">Reader secret<br><input type="password" name="secret" required pattern="[A-Za-z0-9]{16,80}" autocomplete="off"></label></p>';
         echo '<p><button name="save_reader" value="1">Save reader</button></p></form>';
         if ($on) {
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button class="danger" name="clear_reader" value="1">Remove reader</button></form>';
         }
+        echo '</details>';
         $space = ReportStore::status($home);
-        echo '<form class="sheet" method="post" action="?host=1"><h2>Report storage</h2>';
+        echo '<details class="sheet"><summary>Report storage</summary><form method="post" action="?host=1">';
         if ($space) {
             echo '<p><b>Saved.</b> Bucket '.htmlspecialchars($space['bucket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').', region '.htmlspecialchars($space['region'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').', access key '.htmlspecialchars($space['key'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'. The secret stays in the private directory and is not shown again.</p>';
             echo '<p>To replace it, enter the new access key and secret below, then Save storage. To remove it from this website, use Delete storage settings. Files already in the Space are not deleted.</p>';
@@ -100,15 +101,16 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
         echo '<p><label class="field">Bucket<br><input name="bucket" required pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" autocomplete="off" value="'.htmlspecialchars($space['bucket'] ?? 'sjhd8w82', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
         echo '<p><label class="field">Region<br><input name="region" required pattern="atl1|ams3|blr1|fra1|lon1|nyc3|sfo2|sfo3|sgp1|syd1|tor1" autocomplete="off" value="'.htmlspecialchars($space['region'] ?? 'syd1', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
-        echo '<p><label class="field">Access key<br><input name="access_key" required pattern="DO[A-Z0-9]{18}" autocomplete="off" value="'.htmlspecialchars($space['key'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
-        echo '<p><label class="field">Secret<br><input name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" autocomplete="off" placeholder="Not shown. Paste a new secret to replace it."></label></p>';
+        echo '<p><label class="field">Access key<br><input type="password" name="access_key" required pattern="DO[A-Z0-9]{18}" autocomplete="off" value="'.htmlspecialchars($space['key'] ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"></label></p>';
+        echo '<p><label class="field">Secret<br><input type="password" name="space_secret" required pattern="[A-Za-z0-9+/]{40,80}" autocomplete="off" placeholder="Not shown. Paste a new secret to replace it."></label></p>';
         echo '<p><button name="save_space" value="1">Save storage</button></p></form>';
         if ($space) {
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'"><button class="danger" name="clear_space" value="1">Delete storage settings</button></form>';
         }
+        echo '</details>';
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        echo '<section class="sheet"><h2>Agent access</h2>';
+        echo '<details class="sheet"><summary>Agent access</summary>';
         echo '<p>Open the door, then send an agent to the <a href="?agents=1">Agents</a> page. That page tells the agent how to sign up. Each agent gets its own token, which is shown to the agent once and is not stored here in plain text. Turn the door off to stop every agent. A note is flagged “added by agent” and does not change the crawler row.</p>';
         if ($agent === null) {
             echo '<p>The door is closed. No agent can sign up.</p>';
@@ -126,9 +128,9 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             }
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button class="danger" name="clear_agent" value="1">Remove agent access</button></form>';
         }
-        echo '</section>';
+        echo '</details>';
         $notes = AgentGate::pending(AgentGate::open($home));
-        echo '<section class="sheet"><h2>Waiting for a person</h2>';
+        echo '<section class="sheet" id="waiting"><h2>Waiting for a person</h2><p>Read the cited source before marking a note checked. Checking leaves crawler rows unchanged.</p>';
         if ($notes === []) {
             echo '<p>No unchecked agent notes.</p>';
         }
@@ -155,7 +157,7 @@ function hostReportText(?string $home): string {
         $lines[] = $line;
     };
 
-    $add('Boys in the real hood host report');
+    $add('Old Boyz Club host report');
     $add('generated: '.gmdate('c'));
     $add('');
 
@@ -305,7 +307,7 @@ function hostReportText(?string $home): string {
     $sqlite = hostSqlite();
     $add('  pdo_sqlite_memory: '.$sqlite);
     if (!str_starts_with($sqlite, 'ok')) {
-        $warn[] = 'PDO SQLite could not open a memory database. The crawler needs it.';
+        $bad[] = 'The research directory requires PDO SQLite with SQLite 3.33 or newer.';
     }
     $curl = function_exists('curl_version') ? curl_version() : false;
     if (is_array($curl)) {
@@ -404,8 +406,8 @@ function hostSqlite(): string {
     }
     try {
         $db = new PDO('sqlite::memory:');
-        $value = $db->query('SELECT 1')?->fetchColumn();
-        return (string) $value === '1' ? 'ok' : 'FAIL query';
+        $version=$db->query('SELECT sqlite_version()')->fetchColumn();
+        return version_compare($version,'3.33.0','>=') ? 'ok '.$version : 'FAIL requires SQLite 3.33 or newer';
     } catch (Throwable $error) {
         return 'FAIL '.$error->getMessage();
     }

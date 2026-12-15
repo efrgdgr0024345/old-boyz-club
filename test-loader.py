@@ -165,7 +165,15 @@ with tempfile.TemporaryDirectory() as tmp:
         for query in ['', '?crawler=1','?stats=1','?method=1','?archive=1','?network=1','?documents=1']:
             nav = request(query).split('<nav aria-label="Main">')[1].split('</nav>')[0]
             assert nav.count('aria-current="page"')==1
-            assert re.findall('>([^<]+)</a>',nav)==['Board cards','Board network','Crawler','Documents','2024 archive','Stats','How PageRank works','Agents']
+            assert re.findall('>([^<]+)</a>',nav)==['Overview','Network','Companies','People','Evidence & coverage','Method','Workspace']
+        assert 'Michelle Hinchliffe' in request('?q=Hinchliffe')
+        assert 'Independent voting director' in request('?people=michelle-hinchliffe')
+        assert 'Michelle Hinchliffe' in request('?companies=1&compare=1&left=BHP&right=MBL')
+        assert 'Not covered' in request('?evidence=1')
+        assert 'Board memberships' in request('?network=1&list=1')
+        assert 'Waiting for a person' in request('?review=1')
+        assert 'Board records' in request('?companies=BHP')
+        assert 'View evidence' in request('?companies=BHP')
         if os.getenv('OBC_TEST_REPORTS')=='1':
             assert 'PDF processing is unavailable' not in docpage
             for report in ('bhp','cba','wow'):
@@ -202,7 +210,26 @@ with tempfile.TemporaryDirectory() as tmp:
             stats = request('?stats=1')
             assert '0 requests</b>' in stats and '4 fresh cache hits' in stats
             assert json.loads(saved[0].read_text()) == boards
+        # A private import goes through the verified, installed release, never through HTTP.
+        private = [
+            dict(type='company', id='new-company', name='Extra Company'),
+            dict(type='person', id='new-person', name='Extra Director'),
+            dict(type='membership', person_id='new-person', company_id='new-company', role='Chair',
+                 year=2022, source='https://example.org/report'),
+            dict(type='relationship', from_kind='company', from_id='new-company', label='supplies',
+                 to_kind='company', to_id='BHP', observed='2022', source='https://example.org/supply')
+        ]
+        feed = ''.join(json.dumps(item)+'\n' for item in private).encode()
+        for added in (4, 0):
+            output = subprocess.check_output(['php', str(loader), '--import-research'],input=feed)
+            assert f'Imported {added} new records'.encode() in output
+        assert 'Extra Director' in request('?companies=new-company')
+        assert 'supplies' in request('?companies=BHP')
+        assert 'Extra Director' in request('?network=1&person=new-person')
+        assert 'Extra Director' in request('?suggest=1&q=Extra')
         request(pin_action='logout', pin_csrf=token(request('?pin=manage')))
+        assert 'Extra Director' not in request('?suggest=1&q=Extra')
+        assert 'Extra Director' not in request('?agents=1&suggest=1&q=Extra')
         assert 'Enter your PIN' in request()
         assert 'Computershare' in request(pin_action='login', pin_csrf=token(request()), pin=pin)
         print('PASS PIN, installation, corrupt loader rejection, self-update, current release and re-login')
