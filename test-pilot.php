@@ -180,6 +180,18 @@ try {
             if (($girl[1]['result']['isError'] ?? true)!==false || !str_contains($girlText,'The Overdraft Kid girlfriend')) {
                 throw new RuntimeException('girlfriend reply '.$girlText);
             }
+            $signup=AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'signup','arguments'=>['nickname'=>'Payroll Ned','model'=>'test-model','backstory'=>$story]]]),'');
+            $signupText=(string)($signup[1]['result']['content'][0]['text'] ?? '');
+            expectPilot($signup[0]===200 && ($signup[1]['result']['isError'] ?? true)===false && preg_match('/"token":"([a-f0-9]{64})"/',$signupText,$found)===1);
+            $third=AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'list_missing','arguments'=>(object)[]]]),'Bearer '.$found[1]);
+            expectPilot(str_contains($third[1]['result']['content'][0]['text'],'CBA'));
+            $roster=AgentGate::roster($agentHome);
+            expectPilot(count($roster)>=2 && $roster[0]['nickname']==='The Overdraft Kid' && $roster[0]['checked']===1);
+            $brief=AgentGate::briefing($agentHome,'https://easyai.com.au/boysclub/loader.php');
+            expectPilot(str_contains($brief,'?mcp=1') && str_contains($brief,'signup') && str_contains($brief,'The Overdraft Kid') && str_contains($brief,'Payroll Ned'));
+            AgentGate::setEnabled($agentHome,false);
+            expectPilot(str_contains(AgentGate::briefing($agentHome,'https://easyai.com.au/boysclub/loader.php'),'The door is closed'));
+            AgentGate::setEnabled($agentHome,true);
         } finally {
             unset($agent);
             foreach (glob($agentHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);

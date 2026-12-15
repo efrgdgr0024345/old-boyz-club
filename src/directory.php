@@ -193,6 +193,16 @@ if (defined('OBC_MCP')) {
 $styleNonce ??= base64_encode(random_bytes(18));
 $usingSaved = false;
 $notice = '';
+if (isset($_GET['agents']) && PHP_SAPI !== 'cli') {
+    pageStart('Agents', $styleNonce);
+    echo 'table{width:100%;background:#fff;border-radius:12px;border-collapse:collapse;box-shadow:0 10px 28px #1c1c1e14}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}pre{white-space:pre-wrap;overflow:auto;background:#fff;border-radius:12px;padding:16px;font:13px/1.45 ui-monospace,monospace}code{font:13px/1.45 ui-monospace,monospace}';
+    pageNav('agents');
+    $entryHost = $_SERVER['HTTP_HOST'] ?? '';
+    $entryScript = $_SERVER['SCRIPT_NAME'] ?? '';
+    $entry = preg_match('/^[A-Za-z0-9.-]+(?::\d+)?$/', $entryHost) && preg_match('~^/[A-Za-z0-9_./-]+\.php$~D', $entryScript) ? 'https://'.$entryHost.$entryScript : '';
+    echo '<main>'.(is_string($home) && $home !== '' && is_dir($home) ? AgentGate::briefing($home, $entry) : '<h1>Agents</h1><p>This workspace is not installed.</p>').'</main>';
+    return;
+}
 if (isset($_GET['host']) && PHP_SAPI !== 'cli') {
     hostReport(isset($home) && is_string($home) ? $home : null, $styleNonce, (isset($pinAccess) && is_array($pinAccess)) ? ($pinAccess['csrf'] ?? null) : null);
     return;

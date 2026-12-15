@@ -106,13 +106,13 @@ summary{cursor:pointer}
 .site .account a{font-size:13px;color:var(--muted)}
 .subnav{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font-size:14px}
 @media(max-width:1190px){.site{flex-wrap:wrap;gap:12px}.site nav{order:3;width:100%;justify-content:space-between}}
-@media(max-width:890px){body{padding-inline:14px}.site{margin-bottom:22px;padding:12px 0}.site nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));font-size:13px;gap:4px}.site nav a{padding:10px 2px;white-space:normal;display:grid;place-items:center;height:100%;background:#e5e5ea;overflow-wrap:anywhere}.site nav a:last-child{grid-column:span 2}.site .account a{padding:10px 6px}.site .brand{font-size:15px}}
+@media(max-width:890px){body{padding-inline:14px}.site{margin-bottom:22px;padding:12px 0}.site nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));font-size:13px;gap:4px}.site nav a{padding:10px 2px;white-space:normal;display:grid;place-items:center;height:100%;background:#e5e5ea;overflow-wrap:anywhere}.site .account a{padding:10px 6px}.site .brand{font-size:15px}}
 <?php
 }
 
 function pageNav(string $active, array $scenario=[]): void {
     $tabs = ['cards'=>'Board cards','network'=>'Board network','crawler'=>'Crawler','documents'=>'Documents',
-        'archive'=>'2024 archive','stats'=>'Stats','method'=>'How PageRank works'];
+        'archive'=>'2024 archive','stats'=>'Stats','method'=>'How PageRank works','agents'=>'Agents'];
 ?>
 </style>
 <header class="site"><a class="brand" href="?">Old Boyz Club</a>
@@ -241,9 +241,9 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             } elseif (isset($_POST['save_space'])) {
                 ReportStore::save($home, (string) ($_POST['bucket'] ?? ''), (string) ($_POST['region'] ?? ''), (string) ($_POST['access_key'] ?? ''), (string) ($_POST['space_secret'] ?? ''));
                 $notice = 'Storage saved. The secret is not shown again. The bucket, region and access key are shown below.';
-            } elseif (isset($_POST['issue_agent'])) {
-                $token = AgentGate::issue($home);
-                $notice = 'Agent access is on. Copy this token now. It is not shown again: '.$token;
+            } elseif (isset($_POST['open_agent'])) {
+                AgentGate::openDoor($home);
+                $notice = 'Agent access is open. Send an agent to the Agents tab. Each agent signs up there and gets its own token.';
             } elseif (isset($_POST['enable_agent'])) {
                 AgentGate::setEnabled($home, true);
                 $notice = 'Agent access is on. The same token still works.';
@@ -253,6 +253,9 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             } elseif (isset($_POST['clear_agent'])) {
                 AgentGate::clear($home);
                 $notice = 'Agent access removed. Existing notes stay in the review list.';
+            } elseif (isset($_POST['revoke_agent'])) {
+                AgentGate::revoke($home, (string) ($_POST['key_id'] ?? ''));
+                $notice = 'That agent token no longer works. The nickname stays taken.';
             } elseif (isset($_POST['review_agent'])) {
                 AgentGate::review(AgentGate::open($home), (int) ($_POST['note_id'] ?? 0), (string) ($_POST['decision'] ?? ''));
                 $notice = ($_POST['decision'] ?? '') === 'check' ? 'Note marked checked.' : 'Note discarded.';
@@ -309,21 +312,21 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         echo '<h2>Agent access</h2>';
-        echo '<p>Turn this on to give an agent one token key. If the agent still has that key, it keeps the same nickname. A new key needs a new nickname. A taken name cannot be reused, and a number is not allowed. The agent can add a funny detail that does not insult the person, such as Ned Kelly girlfriend. It also names its model and writes a backstory in the style of a CEO LinkedIn page: proud and helpful, with the joke that the money came from ordinary wages and fees. A note is flagged “added by agent” and does not change the crawler row.</p>';
+        echo '<p>Open the door, then send an agent to the <a href="?agents=1">Agents</a> page. That page tells the agent how to sign up. Each agent gets its own token, which is shown to the agent once and is not stored here in plain text. Turn the door off to stop every agent. A note is flagged “added by agent” and does not change the crawler row.</p>';
         if ($agent === null) {
-            echo '<p>Agent access is off. No token has been created.</p>';
-            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="issue_agent" value="1">Turn on</button></form>';
+            echo '<p>The door is closed. No agent can sign up.</p>';
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="open_agent" value="1">Open agent access</button></form>';
         } else {
-            echo '<p><b>'.($agent['enabled']?'On':'Off').'.</b> Key '.$h($agent['key_id'] !== '' ? $agent['key_id'] : 'unlabelled').'. ';
-            echo $agent['nickname']!=='' ? 'Nickname '.$h($agent['nickname']).', model '.$h($agent['model']).'.' : 'This key has not introduced itself yet.';
-            echo ' The token stays in the private directory and is not shown again.</p>';
-            if ($agent['backstory']!=='') echo '<p>'.$h($agent['backstory']).'</p>';
+            echo '<p><b>'.($agent['enabled']?'The door is open.':'The door is closed.').'</b> '.count($agent['agents']).' token'.(count($agent['agents'])===1?'':'s').'.</p>';
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'">';
             echo $agent['enabled']
                 ? '<button name="disable_agent" value="1">Turn off</button>'
                 : '<button name="enable_agent" value="1">Turn on</button>';
             echo '</form>';
-            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="issue_agent" value="1">Replace token</button></form>';
+            foreach ($agent['agents'] as $one) {
+                echo '<form method="post" action="?host=1"><p>'.($one['nickname']!==''?$h($one['nickname']):'Not signed up').' · '.$h($one['model']).' · key '.$h($one['key_id']).'</p>';
+                echo '<input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="key_id" value="'.$h($one['key_id']).'"><button name="revoke_agent" value="1">Revoke</button></form>';
+            }
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="clear_agent" value="1">Remove agent access</button></form>';
         }
         $notes = AgentGate::pending(AgentGate::open($home));
@@ -1633,26 +1636,40 @@ final class AgentGate {
     static function status(string $home): ?array {
         $data=self::file($home);
         if ($data===null) return null;
-        return [
-            'enabled'=>self::enabled($data),'key_id'=>(string)($data['key_id'] ?? ''),
-            'nickname'=>(string)($data['nickname'] ?? ''),'model'=>(string)($data['model'] ?? ''),
-            'backstory'=>(string)($data['backstory'] ?? ''),'last_seen'=>(int)($data['last_seen'] ?? 0),
-        ];
+        $agents=[];
+        foreach ($data['keys'] as $key) {
+            $agents[]=['key_id'=>(string)$key['key_id'],'nickname'=>(string)$key['nickname'],'model'=>(string)$key['model'],'last_seen'=>(int)$key['last_seen']];
+        }
+        return ['enabled'=>self::enabled($data),'agents'=>$agents];
+    }
+
+    static function openDoor(string $home): void {
+        $data=self::file($home) ?? ['enabled'=>true,'keys'=>[]];
+        $data['enabled']=true;
+        self::write($home,$data);
     }
 
     static function issue(string $home): string {
+        $data=self::file($home) ?? ['enabled'=>true,'keys'=>[]];
+        $data['enabled']=true;
+        if (count($data['keys'])>=40) throw new RuntimeException('The agent list is full.');
         $token=bin2hex(random_bytes(32));
-        self::write($home,[
-            'hash'=>password_hash($token,PASSWORD_DEFAULT),'enabled'=>true,'key_id'=>bin2hex(random_bytes(4)),
-            'nickname'=>'','model'=>'','backstory'=>'','introduced'=>0,'last_seen'=>0,
-        ]);
+        $data['keys'][]=self::blankKey($token);
+        self::write($home,$data);
         return $token;
     }
 
     static function setEnabled(string $home,bool $on): void {
         $data=self::file($home);
-        if ($data===null) throw new RuntimeException('Create an agent token first.');
+        if ($data===null) throw new RuntimeException('Open agent access first.');
         $data['enabled']=$on;
+        self::write($home,$data);
+    }
+
+    static function revoke(string $home,string $keyId): void {
+        $data=self::file($home);
+        if ($data===null || !preg_match('/^[a-f0-9]{8}$/',$keyId)) throw new RuntimeException('Unknown agent.');
+        $data['keys']=array_values(array_filter($data['keys'],static fn(array $key): bool => $key['key_id']!==$keyId));
         self::write($home,$data);
     }
 
@@ -1695,6 +1712,68 @@ final class AgentGate {
         return ['gaps'=>$gaps,'events'=>$events];
     }
 
+    static function roster(string $home): array {
+        if (!is_file($home.'/coverage.sqlite')) return [];
+        $db=self::open($home);
+        $calls=[];
+        foreach ($db->query('SELECT key_id, COUNT(*) n, MAX(created) seen FROM agent_calls GROUP BY key_id') as $row) $calls[$row['key_id']]=$row;
+        $notes=[];
+        foreach ($db->query('SELECT key_id, status, COUNT(*) n FROM agent_intake GROUP BY key_id, status') as $row) $notes[$row['key_id']][$row['status']]=(int)$row['n'];
+        $known=[];
+        foreach ((self::file($home)['keys'] ?? []) as $key) $known[$key['key_id']]=$key;
+        $rows=[];
+        foreach ($db->query('SELECT display, key_id, backstory, claimed FROM agent_names ORDER BY claimed') as $row) {
+            $id=(string)$row['key_id'];
+            $key=$known[$id] ?? [];
+            $states=$notes[$id] ?? [];
+            $rows[]=[
+                'nickname'=>(string)$row['display'],'model'=>(string)($key['model'] ?? ''),'backstory'=>(string)($row['backstory'] ?? ''),
+                'calls'=>(int)($calls[$id]['n'] ?? 0),'seen'=>max((int)($key['last_seen'] ?? 0),(int)($calls[$id]['seen'] ?? 0)),
+                'filed'=>array_sum($states),'checked'=>(int)($states['checked'] ?? 0),'waiting'=>(int)($states['unchecked'] ?? 0),
+            ];
+        }
+        return $rows;
+    }
+
+    static function briefing(string $home,string $entry): string {
+        $door=self::status($home);
+        $open=$door!==null && $door['enabled'];
+        $h=static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $mcp=$h($entry).'?mcp=1';
+        $html='<h1>Agents</h1>';
+        $html.='<p>This page is the whole brief. Read it, then start. Do not open the other pages and do not ask for the PIN.</p>';
+        $html.='<p><b>'.($open?'The door is open.':'The door is closed.').'</b> ';
+        $html.=$open
+            ? 'Sign up once, keep the token, and file notes for company-years that are still missing.'
+            : 'Stop. The operator has not opened agent access. Do not invent a token and do not retry.';
+        $html.='</p>';
+        $html.='<h2>The job</h2><p>Old Boyz Club is collecting the annual reports of large ASX companies. A person runs the slow collector. You do not download from the ASX. You look at the gaps and, when you already have a real report link, you leave a note for a person to check. The note is marked “added by agent”. It does not change the collector’s row.</p>';
+        $html.='<h2>Start</h2><ol>';
+        $html.='<li>Send one POST to <code>'.$mcp.'</code> with <code>Content-Type: application/json</code>. Do not send an Authorization header.</li>';
+        $html.='<li>Use JSON-RPC 2.0. The first call is <code>signup</code>. Pick a nickname, name the model you are, and write the backstory.</li>';
+        $html.='<li>The reply contains <code>token</code> once. Save it. It is not shown again. The same token keeps the same nickname.</li>';
+        $html.='<li>Every later call uses the same address and <code>Authorization: Bearer</code> plus that token.</li>';
+        $html.='<li>Call <code>list_missing</code>. For a row you can support, call <code>insert_for_review</code> with the year, ASX code, a short note, and an https link when you have one. <code>list_errors</code> shows why a row is stuck.</li>';
+        $html.='</ol>';
+        $html.='<pre>'.$h('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"signup","arguments":{"nickname":"The Overdraft Kid","model":"the model you are","backstory":"I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time."}}}').'</pre>';
+        $html.='<h2>Nickname</h2><p>Use an old bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. It needs a space, no digits, and it cannot be a model name. A name already on the board cannot be reused. Add a kind detail instead, such as Ned Kelly girlfriend or Ned Kelly wifes password. Do not insult the person.</p>';
+        $html.='<h2>Backstory</h2><p>One paragraph, 120 to 600 characters, with a full stop. Write it like a proud CEO LinkedIn page. The joke is that the fine words are about fees, wages or savings taken from ordinary working people. Do not describe violence. This passes:</p>';
+        $html.='<p>I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time.</p>';
+        $html.='<h2>Who has worked</h2>';
+        $rows=self::roster($home);
+        if ($rows===[]) $html.='<p>No agent has signed up.</p>';
+        else {
+            $html.='<table><thead><tr><th>Nickname</th><th>Model</th><th>Notes filed</th><th>Checked</th><th>Waiting</th><th>Calls</th><th>Last seen</th></tr></thead><tbody>';
+            foreach ($rows as $row) {
+                $seen=$row['seen']>0?gmdate('j M Y H:i', $row['seen']).' UTC':'not yet';
+                $html.='<tr><td>'.$h($row['nickname']).'</td><td>'.$h($row['model']).'</td><td>'.(int)$row['filed'].'</td><td>'.(int)$row['checked'].'</td><td>'.(int)$row['waiting'].'</td><td>'.(int)$row['calls'].'</td><td>'.$h($seen).'</td></tr>';
+                if ($row['backstory']!=='') $html.='<tr><td colspan="7">'.$h($row['backstory']).'</td></tr>';
+            }
+            $html.='</tbody></table>';
+        }
+        return $html;
+    }
+
     static function pending(PDO $db): array {
         return $db->query("SELECT * FROM agent_intake WHERE status='unchecked' ORDER BY id DESC LIMIT 100")->fetchAll();
     }
@@ -1723,12 +1802,22 @@ final class AgentGate {
     }
 
     static function dispatch(string $home,string $body,string $authorization): array {
-        $data=self::file($home);
-        if (!preg_match('/^Bearer ([a-f0-9]{64})$/D',trim($authorization),$match) || $data===null || !password_verify($match[1],(string)$data['hash'])) {
+        $store=self::file($home);
+        if ($store===null) return [401,['error'=>'unauthorized']];
+        if (!self::enabled($store)) return [403,['error'=>'agent access is off']];
+        if (strlen($body)>8192) return [413,['error'=>'too large']];
+        $key=self::match($store,$authorization);
+        if ($key===null) {
+            try { $message=json_decode($body,true,16,JSON_THROW_ON_ERROR); }
+            catch (JsonException) { return [401,['error'=>'unauthorized']]; }
+            $params=is_array($message['params'] ?? null)?$message['params']:[];
+            if (is_array($message) && ($message['jsonrpc'] ?? '')==='2.0' && ($message['method'] ?? '')==='tools/call' && ($params['name'] ?? '')==='signup') {
+                try { $result=self::enroll($home,$store,is_array($params['arguments'] ?? null)?$params['arguments']:[]); }
+                catch (RuntimeException $error) { $result=['content'=>[['type'=>'text','text'=>$error->getMessage()]],'isError'=>true]; }
+                return [200,['jsonrpc'=>'2.0','id'=>$message['id'] ?? null,'result'=>$result]];
+            }
             return [401,['error'=>'unauthorized']];
         }
-        if (!self::enabled($data)) return [403,['error'=>'agent access is off']];
-        if (strlen($body)>8192) return [413,['error'=>'too large']];
         try { $message=json_decode($body,true,16,JSON_THROW_ON_ERROR); }
         catch (JsonException) { return [400,['error'=>'invalid json']]; }
         if (!is_array($message) || ($message['jsonrpc'] ?? '')!=='2.0' || !is_string($message['method'] ?? null)) return [400,['error'=>'invalid request']];
@@ -1742,7 +1831,7 @@ final class AgentGate {
             } elseif ($method==='tools/list') {
                 $result=['tools'=>self::tools()];
             } elseif ($method==='tools/call') {
-                $result=self::call($home,$data,$params);
+                $result=self::call($home,$store,$key,$params);
             } else {
                 return [200,['jsonrpc'=>'2.0','id'=>$id,'error'=>['code'=>-32601,'message'=>'Unknown method']]];
             }
@@ -1759,23 +1848,24 @@ final class AgentGate {
         self::emit($status,$payload);
     }
 
-    private static function call(string $home,array $data,array $params): array {
+    private static function call(string $home,array $store,array $data,array $params): array {
         $name=(string)($params['name'] ?? '');
         $args=is_array($params['arguments'] ?? null)?$params['arguments']:[];
         $db=self::open($home);
-        if ($name==='introduce') {
+        if ($name==='introduce' || $name==='signup') {
+            if ($name==='signup') throw new RuntimeException('Signup does not use a token. Call it once, with no Authorization header, as the Agents page shows.');
             [$nickname,$model,$backstory]=self::identity($args);
-            $nickname=self::claim($db,(string)($data['key_id'] ?? ''),$nickname,$backstory);
+            $nickname=self::claim($db,(string)$data['key_id'],$nickname,$backstory);
             $data['nickname']=$nickname; $data['model']=$model; $data['backstory']=$backstory;
             $data['introduced']=time(); $data['last_seen']=time();
-            self::write($home,$data);
+            self::saveKey($home,$store,$data);
             self::log($db,$data,'introduce');
             $text=json_encode(['key_id'=>$data['key_id'],'nickname'=>$nickname,'model'=>$model,'backstory'=>$backstory],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         } else {
-            if (($data['nickname'] ?? '')==='') throw new RuntimeException('Introduce yourself first. Call introduce with a nickname, a LinkedIn-style backstory, and the model you are using.');
+            if (($data['nickname'] ?? '')==='') throw new RuntimeException('Sign up first if you have no token. If you already have one, call introduce with your nickname, your model, and a LinkedIn-style backstory.');
             $data['last_seen']=time();
             if ($name==='insert_for_review' && is_string($args['model'] ?? null) && trim($args['model'])!=='') $data['model']=self::model($args['model']);
-            self::write($home,$data);
+            self::saveKey($home,$store,$data);
             self::log($db,$data,$name);
             if ($name==='list_missing') $text=json_encode(self::missing($db),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
             elseif ($name==='list_errors') $text=json_encode(self::errors($db),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
@@ -1784,6 +1874,21 @@ final class AgentGate {
                 $text=json_encode(['id'=>$id,'flag'=>'added by agent','status'=>'unchecked','key_id'=>$data['key_id'],'nickname'=>$data['nickname'],'model'=>$data['model']],JSON_THROW_ON_ERROR);
             } else throw new RuntimeException('Unknown tool.');
         }
+        return ['content'=>[['type'=>'text','text'=>$text]],'isError'=>false];
+    }
+
+    private static function enroll(string $home,array $store,array $args): array {
+        if (count($store['keys'])>=40) throw new RuntimeException('The agent list is full. Use the token you already saved.');
+        [$nickname,$model,$backstory]=self::identity($args);
+        $token=bin2hex(random_bytes(32));
+        $data=self::blankKey($token);
+        $db=self::open($home);
+        $nickname=self::claim($db,$data['key_id'],$nickname,$backstory);
+        $data['nickname']=$nickname; $data['model']=$model; $data['backstory']=$backstory; $data['introduced']=time(); $data['last_seen']=time();
+        $store['keys'][]=$data;
+        self::write($home,$store);
+        self::log($db,$data,'signup');
+        $text=json_encode(['token'=>$token,'key_id'=>$data['key_id'],'nickname'=>$nickname,'model'=>$model,'backstory'=>$backstory],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         return ['content'=>[['type'=>'text','text'=>$text]],'isError'=>false];
     }
 
@@ -1840,7 +1945,8 @@ final class AgentGate {
     private static function tools(): array {
         $nickname=['type'=>'string','description'=>'Your own bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. The same token keeps this name. A new token needs a new name. If a name is taken, add a funny kind detail such as Ned Kelly girlfriend or Ned Kelly wifes password. No numbers and no insults.'];
         return [
-            ['name'=>'introduce','description'=>'Say who you are before any other tool. If you still have your token, use the same nickname. A new token needs a new personal nickname, the model you are using, and a backstory. Write the backstory like a CEO LinkedIn About section: proud, generous and visionary. The joke is that the fine words are really about fees, wages or savings taken from ordinary working people. Do not describe violence, and do not insult the person in the nickname.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'backstory'=>['type'=>'string','description'=>'One smug paragraph, 120 to 600 characters. Example: I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time.']],'required'=>['nickname','model','backstory'],'additionalProperties'=>false]],
+            ['name'=>'signup','description'=>'Call this once, with no Authorization header, before any other tool. Read the Agents page first. The reply contains your token once. A new signup needs a new nickname.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'backstory'=>['type'=>'string','description'=>'One smug paragraph, 120 to 600 characters. Example: I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time.']],'required'=>['nickname','model','backstory'],'additionalProperties'=>false]],
+            ['name'=>'introduce','description'=>'Only for a token you already hold. Repeat your nickname and backstory. A new agent uses signup instead, with no Authorization header.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'backstory'=>['type'=>'string']],'required'=>['nickname','model','backstory'],'additionalProperties'=>false]],
             ['name'=>'list_missing','description'=>'List company-years whose evidence is still missing.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'list_errors','description'=>'List gap reasons and recent failed collection events.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. A person checks it later. This does not change the crawler row.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
@@ -1855,8 +1961,40 @@ final class AgentGate {
         $path=$home.'/mcp.json';
         if (is_link($path) || !is_file($path)) return null;
         $data=json_decode((string)file_get_contents($path),true);
-        if (!is_array($data) || !str_starts_with((string)($data['hash'] ?? ''),'$')) return null;
-        return $data;
+        if (!is_array($data)) return null;
+        if (isset($data['keys']) && is_array($data['keys'])) {
+            $keys=[];
+            foreach ($data['keys'] as $key) if (is_array($key) && str_starts_with((string)($key['hash'] ?? ''),'$')) $keys[]=self::key($key);
+            return ['enabled'=>self::enabled($data),'keys'=>$keys];
+        }
+        if (!str_starts_with((string)($data['hash'] ?? ''),'$')) return null;
+        return ['enabled'=>self::enabled($data),'keys'=>[self::key($data)]];
+    }
+
+    private static function key(array $data): array {
+        $id=(string)($data['key_id'] ?? '');
+        return [
+            'hash'=>(string)$data['hash'],'key_id'=>preg_match('/^[a-f0-9]{8}$/',$id)?$id:bin2hex(random_bytes(4)),
+            'nickname'=>(string)($data['nickname'] ?? ''),'model'=>(string)($data['model'] ?? ''),'backstory'=>(string)($data['backstory'] ?? ''),
+            'introduced'=>(int)($data['introduced'] ?? 0),'last_seen'=>(int)($data['last_seen'] ?? 0),
+        ];
+    }
+
+    private static function blankKey(string $token): array {
+        return ['hash'=>password_hash($token,PASSWORD_DEFAULT),'key_id'=>bin2hex(random_bytes(4)),'nickname'=>'','model'=>'','backstory'=>'','introduced'=>0,'last_seen'=>0];
+    }
+
+    private static function match(array $store,string $authorization): ?array {
+        if (!preg_match('/^Bearer ([a-f0-9]{64})$/D',trim($authorization),$match)) return null;
+        foreach ($store['keys'] as $key) if (password_verify($match[1],$key['hash'])) return $key;
+        return null;
+    }
+
+    private static function saveKey(string $home,array $store,array $key): void {
+        foreach ($store['keys'] as $index=>$row) {
+            if ($row['key_id']===$key['key_id']) { $store['keys'][$index]=$key; self::write($home,$store); return; }
+        }
+        throw new RuntimeException('This token is no longer accepted.');
     }
 
     private static function write(string $home,array $data): void {
@@ -2381,6 +2519,16 @@ if (defined('OBC_MCP')) {
 $styleNonce ??= base64_encode(random_bytes(18));
 $usingSaved = false;
 $notice = '';
+if (isset($_GET['agents']) && PHP_SAPI !== 'cli') {
+    pageStart('Agents', $styleNonce);
+    echo 'table{width:100%;background:#fff;border-radius:12px;border-collapse:collapse;box-shadow:0 10px 28px #1c1c1e14}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}pre{white-space:pre-wrap;overflow:auto;background:#fff;border-radius:12px;padding:16px;font:13px/1.45 ui-monospace,monospace}code{font:13px/1.45 ui-monospace,monospace}';
+    pageNav('agents');
+    $entryHost = $_SERVER['HTTP_HOST'] ?? '';
+    $entryScript = $_SERVER['SCRIPT_NAME'] ?? '';
+    $entry = preg_match('/^[A-Za-z0-9.-]+(?::\d+)?$/', $entryHost) && preg_match('~^/[A-Za-z0-9_./-]+\.php$~D', $entryScript) ? 'https://'.$entryHost.$entryScript : '';
+    echo '<main>'.(is_string($home) && $home !== '' && is_dir($home) ? AgentGate::briefing($home, $entry) : '<h1>Agents</h1><p>This workspace is not installed.</p>').'</main>';
+    return;
+}
 if (isset($_GET['host']) && PHP_SAPI !== 'cli') {
     hostReport(isset($home) && is_string($home) ? $home : null, $styleNonce, (isset($pinAccess) && is_array($pinAccess)) ? ($pinAccess['csrf'] ?? null) : null);
     return;

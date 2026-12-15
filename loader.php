@@ -1383,10 +1383,11 @@ try {
     }
     $pinMarker = __DIR__ . '/.obc-pin.php';
     $mcpRequest = ($_GET['mcp'] ?? '') === '1';
-    if ($mcpRequest && !file_exists($location)) {
+    $agentBrief = !$mcpRequest && ($_GET['agents'] ?? '') === '1' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && !isset($_GET['installer']);
+    if (($mcpRequest || $agentBrief) && !file_exists($location)) {
         http_response_code(404);
-        header('Content-Type: application/json; charset=utf-8');
-        echo '{"error":"not installed"}';
+        header('Content-Type: '.($mcpRequest ? 'application/json' : 'text/plain').'; charset=utf-8');
+        echo $mcpRequest ? '{"error":"not installed"}' : 'Not installed';
         return;
     }
     if ($mcpRequest && ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
@@ -1396,13 +1397,13 @@ try {
         echo '{"error":"POST the MCP request"}';
         return;
     }
-    if (!$mcpRequest) {
+    if (!$mcpRequest && !$agentBrief) {
         $pinAccess = ObcPin::gate($entry, $pinMarker, $secure);
         if ($pinAccess === null) {
             return;
         }
     } else {
-        $pinAccess = ['csrf' => '', 'identity' => 'mcp', 'directory' => ''];
+        $pinAccess = ['csrf' => '', 'identity' => $mcpRequest ? 'mcp' : 'agents', 'directory' => ''];
     }
     $accessMode = 'pin';
     ObcProgress::$stream = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_GET['stream'] ?? '') === '1';

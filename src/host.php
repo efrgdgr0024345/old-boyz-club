@@ -38,9 +38,9 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             } elseif (isset($_POST['save_space'])) {
                 ReportStore::save($home, (string) ($_POST['bucket'] ?? ''), (string) ($_POST['region'] ?? ''), (string) ($_POST['access_key'] ?? ''), (string) ($_POST['space_secret'] ?? ''));
                 $notice = 'Storage saved. The secret is not shown again. The bucket, region and access key are shown below.';
-            } elseif (isset($_POST['issue_agent'])) {
-                $token = AgentGate::issue($home);
-                $notice = 'Agent access is on. Copy this token now. It is not shown again: '.$token;
+            } elseif (isset($_POST['open_agent'])) {
+                AgentGate::openDoor($home);
+                $notice = 'Agent access is open. Send an agent to the Agents tab. Each agent signs up there and gets its own token.';
             } elseif (isset($_POST['enable_agent'])) {
                 AgentGate::setEnabled($home, true);
                 $notice = 'Agent access is on. The same token still works.';
@@ -50,6 +50,9 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             } elseif (isset($_POST['clear_agent'])) {
                 AgentGate::clear($home);
                 $notice = 'Agent access removed. Existing notes stay in the review list.';
+            } elseif (isset($_POST['revoke_agent'])) {
+                AgentGate::revoke($home, (string) ($_POST['key_id'] ?? ''));
+                $notice = 'That agent token no longer works. The nickname stays taken.';
             } elseif (isset($_POST['review_agent'])) {
                 AgentGate::review(AgentGate::open($home), (int) ($_POST['note_id'] ?? 0), (string) ($_POST['decision'] ?? ''));
                 $notice = ($_POST['decision'] ?? '') === 'check' ? 'Note marked checked.' : 'Note discarded.';
@@ -106,21 +109,21 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         echo '<h2>Agent access</h2>';
-        echo '<p>Turn this on to give an agent one token key. If the agent still has that key, it keeps the same nickname. A new key needs a new nickname. A taken name cannot be reused, and a number is not allowed. The agent can add a funny detail that does not insult the person, such as Ned Kelly girlfriend. It also names its model and writes a backstory in the style of a CEO LinkedIn page: proud and helpful, with the joke that the money came from ordinary wages and fees. A note is flagged “added by agent” and does not change the crawler row.</p>';
+        echo '<p>Open the door, then send an agent to the <a href="?agents=1">Agents</a> page. That page tells the agent how to sign up. Each agent gets its own token, which is shown to the agent once and is not stored here in plain text. Turn the door off to stop every agent. A note is flagged “added by agent” and does not change the crawler row.</p>';
         if ($agent === null) {
-            echo '<p>Agent access is off. No token has been created.</p>';
-            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="issue_agent" value="1">Turn on</button></form>';
+            echo '<p>The door is closed. No agent can sign up.</p>';
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="open_agent" value="1">Open agent access</button></form>';
         } else {
-            echo '<p><b>'.($agent['enabled']?'On':'Off').'.</b> Key '.$h($agent['key_id'] !== '' ? $agent['key_id'] : 'unlabelled').'. ';
-            echo $agent['nickname']!=='' ? 'Nickname '.$h($agent['nickname']).', model '.$h($agent['model']).'.' : 'This key has not introduced itself yet.';
-            echo ' The token stays in the private directory and is not shown again.</p>';
-            if ($agent['backstory']!=='') echo '<p>'.$h($agent['backstory']).'</p>';
+            echo '<p><b>'.($agent['enabled']?'The door is open.':'The door is closed.').'</b> '.count($agent['agents']).' token'.(count($agent['agents'])===1?'':'s').'.</p>';
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'">';
             echo $agent['enabled']
                 ? '<button name="disable_agent" value="1">Turn off</button>'
                 : '<button name="enable_agent" value="1">Turn on</button>';
             echo '</form>';
-            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="issue_agent" value="1">Replace token</button></form>';
+            foreach ($agent['agents'] as $one) {
+                echo '<form method="post" action="?host=1"><p>'.($one['nickname']!==''?$h($one['nickname']):'Not signed up').' · '.$h($one['model']).' · key '.$h($one['key_id']).'</p>';
+                echo '<input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="key_id" value="'.$h($one['key_id']).'"><button name="revoke_agent" value="1">Revoke</button></form>';
+            }
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="clear_agent" value="1">Remove agent access</button></form>';
         }
         $notes = AgentGate::pending(AgentGate::open($home));
