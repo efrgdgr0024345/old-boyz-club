@@ -165,7 +165,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for query in ['', '?crawler=1','?stats=1','?method=1','?archive=1','?network=1','?documents=1']:
             nav = request(query).split('<nav aria-label="Main">')[1].split('</nav>')[0]
             assert nav.count('aria-current="page"')==1
-            assert re.findall('>([^<]+)</a>',nav)==['Board cards','Board network','Crawler','Documents','2024 archive','Stats','How PageRank works']
+            assert re.findall('>([^<]+)</a>',nav)==['Board cards','Board network','Crawler','Documents','2024 archive','Stats','How PageRank works','Agents']
         if os.getenv('OBC_TEST_REPORTS')=='1':
             assert 'PDF processing is unavailable' not in docpage
             for report in ('bhp','cba','wow'):
