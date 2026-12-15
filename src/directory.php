@@ -201,6 +201,7 @@ if (isset($_GET['agents']) && PHP_SAPI !== 'cli') {
     $entryScript = $_SERVER['SCRIPT_NAME'] ?? '';
     $entry = preg_match('/^[A-Za-z0-9.-]+(?::\d+)?$/', $entryHost) && preg_match('~^/[A-Za-z0-9_./-]+\.php$~D', $entryScript) ? 'https://'.$entryHost.$entryScript : '';
     echo '<main>'.(is_string($home) && $home !== '' && is_dir($home) ? AgentGate::briefing($home, $entry) : '<h1>Agents</h1><p>This workspace is not installed.</p>').'</main>';
+    pageEnd();
     return;
 }
 if (isset($_GET['host']) && PHP_SAPI !== 'cli') {
@@ -705,7 +706,8 @@ foreach ([
 <p><b>Shared web refresh limits</b></p>
 <p>One board refresh per installation every 5 minutes. Up to 4 requests per run, spaced at least 1 second apart. Each has a 10 second timeout and a 5 MB decoded size cap. A failure, including HTTP 429, stops the run without automatic retries.</p>
 <small>Up to 12 starts and 48 requests per hour before caching. Other installations, command-line imports and CI have separate counters.</small>
-</section></main></html>
+</section></main><?php pageEnd(); ?>
+</html>
 <?php
     return;
 }
@@ -750,7 +752,7 @@ if (isset($_GET['network']) || isset($_GET['method'])) {
         $paper = ($_GET['paper'] ?? '') === 'anatomy' ? 'anatomy' : 'rank';
         [$title,$authors,$publication,$pdf] = $papers[$paper];
         // Keep the application locked down. Only this route can embed the chosen PDF.
-        header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; frame-src $pdf; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+        header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; img-src data:; frame-src $pdf; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
         header('Referrer-Policy: no-referrer');
         $method = static fn($who,$paper) => '?'.e(http_build_query(
             ['method'=>1,'person'=>$who,'company'=>$who===$id ? $choice : '','paper'=>$paper]+$scenario));
@@ -906,7 +908,8 @@ foreach ([
 </div>
 <p class="help"><a href="#math">Back to the equations ↑</a> &nbsp; · &nbsp; <a href="<?=$link($choice,$id)?>">Return to the selected profile</a></p>
 </section>
-</main></html>
+</main><?php pageEnd(); ?>
+</html>
 <?php
         return;
     }
@@ -1051,12 +1054,13 @@ Director from <?=e($event['appointed'])?> → CEO from <?=e($event['ceo'])?><br>
 <?php endforeach ?>
 </article></main>
 <footer>Macquarie Group coverage includes only shared directors named in the Bank report. The two entities count separately. Partial calendar years count once per board from the reported appointment through the roster year. Company secretaries without a board seat are excluded. Names link only when a roster shows co-service. Cross-company identities require verification. Coverage is incomplete.</footer>
+<?php pageEnd(); ?>
 </html>
 <?php
     return;
 }
 if (!isset($_GET['archive'])):
-if ($hosted) header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; script-src 'nonce-$styleNonce'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+if ($hosted) header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$styleNonce'; script-src 'nonce-$styleNonce'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
 if (isset($_GET['documents'])) {
     if ($hosted && $_SERVER['REQUEST_METHOD']==='GET' && is_file($home.'/last-report.json')) {
         $result = ObcInstaller::readJson($home.'/last-report.json');
@@ -1078,7 +1082,7 @@ p{color:#8e8e93;margin-top:9px}.grid{display:grid;grid-template-columns:1fr 1fr;
 article{background:white;box-shadow:0 10px 28px #1c1c1e14;border-radius:18px;border:1px solid #e5e5ea;overflow:hidden;display:flex;flex-direction:column;--ink:#1c1c1e;--accent:#007aff}
 article+article{--ink:#1c1c1e;--accent:#8e8e93}
 .top{background:var(--ink);color:white;position:relative;overflow:hidden;padding:23px 26px}
-svg{position:absolute;right:0;bottom:0;color:var(--accent);width:38%;opacity:.55}
+.top svg{position:absolute;right:0;bottom:0;color:var(--accent);width:38%;opacity:.55}
 small{font:600 12px ui-monospace,monospace;text-transform:uppercase;letter-spacing:1px}
 .top small{color:var(--accent)}h2{font:700 34px/1.15 Inter,Helvetica,system-ui;letter-spacing:-.03em;margin-top:20px;position:relative}
 .list{padding:8px 24px 14px;flex:1}.row{gap:2px 16px;min-height:50px;border-bottom:1px solid #edf0ed;padding:9px 0}
@@ -1134,7 +1138,8 @@ main>p{margin-bottom:30px}aside{font-size:14px;margin:22px 0 50px;color:#53636a}
 <?php endforeach ?>
 </div>
 <aside>Each card shows the board listed by the company on the date shown. Membership may have changed since then.</aside>
-</main></html>
+</main><?php pageEnd(); ?>
+</html>
 <?php
 return;
 endif;
@@ -1200,4 +1205,5 @@ Historical appointments from three annual reports. Roles may have changed since 
 <?php endforeach ?>
 </section>
 </main>
+<?php pageEnd(); ?>
 </html>

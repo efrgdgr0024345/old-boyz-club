@@ -155,6 +155,8 @@ function documentPage(bool $hosted,?string $home,array $boards,bool $saved,strin
 <?php endforeach ?>
 <div class="doc-row"><div><b>Macquarie Bank / Group</b><span>Manually reviewed sample · No automated parser</span></div>
 <a href="<?=e(MIRROR.'mqg_2024.pdf')?>" target="_blank" rel="noreferrer">Source PDF ↗</a></div>
-</section></main></html>
+</section></main>
+<?php pageEnd(); ?>
+</html>
 <?php
 }

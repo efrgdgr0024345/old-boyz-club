@@ -63,7 +63,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         header('Location: ?crawler=1',true,303);
         return;
     }
-    header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     $jobs=$db?->jobs() ?? [];
     if ($db && isset($_GET['export'])) {
         header('Content-Type: application/json; charset=utf-8');
@@ -306,6 +306,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 })();
 </script>
 <?php endif ?>
+<?php pageEnd(); ?>
 </html>
 <?php
 }

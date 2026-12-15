@@ -68,9 +68,9 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         return;
     }
     pageStart('Host', $nonce);
-    echo '#host-report{width:100%;min-height:28rem;white-space:pre;overflow:auto;font:13px/1.45 ui-monospace,monospace;background:#f6f6f8;color:var(--ink);border:0;border-radius:12px;padding:16px;box-shadow:none}';
+    echo 'main.desk .sheet{max-width:760px}#host-report{width:100%;min-height:28rem;white-space:pre;overflow:auto;font:13px/1.45 ui-monospace,monospace;background:#f6f6f8;color:var(--ink);border:0;border-radius:12px;padding:16px;box-shadow:none}';
     pageNav('host');
-    echo '<main><h1>Host</h1><p>Copy the report and paste it back. It does not include the PIN, the GitHub token, the signing key, the reader token or the storage secret.</p>';
+    echo '<main class="desk"><h1>Host</h1><p class="lede">Copy the report and paste it back. It does not include the PIN, the GitHub token, the signing key, the reader token or the storage secret.</p>';
     if ($notice !== '') {
         echo '<p>'.htmlspecialchars($notice, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</p>';
     }
@@ -144,6 +144,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
     }
     echo '<section class="sheet"><h2>Host report</h2><p><a href="?host=1&copy=1">Plain text</a></p>';
     echo '<textarea id="host-report" readonly>'.htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</textarea></section></main>';
+    pageEnd();
 }
 
 function hostReportText(?string $home): string {
