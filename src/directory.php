@@ -26,7 +26,7 @@ function documentBody(string $url, array $headers): array {
             }
             return strlen($line);
         },
-        CURLOPT_USERAGENT => 'OldBoyzClub/1.0 (+https://github.com/efrgdgr0024345/old-boyz-club)',
+        CURLOPT_USERAGENT => 'FinancialTies/1.0',
         CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5,
         CURLOPT_ENCODING => '', CURLOPT_WRITEFUNCTION => static function ($handle, $chunk) use (&$body) {
             if (strlen($body) + strlen($chunk) > 5000000) return 0;
@@ -186,6 +186,35 @@ foreach ($snapshot as $item) {
     if (isset($item['ticker'],$item['board'])) $boards[$item['ticker']] = $item['board']+['source'=>$item['source']??''];
 }
 $hosted = defined('OBC_DIRECTORY');
+if (PHP_SAPI !== 'cli' && !$hosted && !defined('FT_PUBLIC_HOME')) {
+    $root = dirname(__DIR__);
+    if (!$_GET && $_SERVER['REQUEST_METHOD']==='GET' && is_file($root.'/index.php')) {
+        define('FT_LOCAL_DOOR', true);
+        require $root.'/index.php';
+        return;
+    }
+    // Local development serves only public/. Reuse the loader's PIN and lockout logic.
+    if (is_file($root.'/loader.php')) {
+        define('FT_LOCAL_LIBRARY', true);
+        require_once $root.'/loader.php';
+        $marker=$root.'/.obc-local-pin.php';
+        $public=ObcPin::publicRequest();
+        if (!$public || (isset($_COOKIE['obc_pin']) && is_file($marker))) {
+            header('Cache-Control: no-store');
+            if (!is_file($marker) && !in_array($_SERVER['REMOTE_ADDR'], ['127.0.0.1','::1'], true)) {
+                http_response_code(403);
+                exit('Set the Workspace PIN locally first.');
+            }
+            if (!is_dir($root.'/data')) mkdir($root.'/data',0700,true);
+            $pinAccess=ObcPin::gate('/', $marker, !empty($_SERVER['HTTPS']), $public);
+            if ($pinAccess===null) return;
+            if (empty($pinAccess['guest'])) define('FT_LOCAL_AUTH', true);
+        }
+    } elseif (isset($_GET['crawler']) || isset($_GET['documents']) || isset($_GET['host']) || isset($_GET['agents']) || isset($_GET['review'])) {
+        http_response_code(403);
+        exit('Workspace requires the installed loader.');
+    }
+}
 if (defined('OBC_MCP')) {
     AgentGate::serve(isset($home) && is_string($home) ? $home : '');
     return;
@@ -520,7 +549,7 @@ function appointmentCounts(array $rows, string $group): array {
 }
 
 if (PHP_SAPI==='cli' && defined('OBC_NETWORK_TEST')) return;
-$researchHome=$hosted?$home:dirname(__DIR__).'/data';
+$researchHome=$hosted?$home:(defined('FT_PUBLIC_HOME') ? FT_PUBLIC_HOME : dirname(__DIR__).'/data');
 $research=new ResearchStore($researchHome,$snapshot,$boards);
 if (PHP_SAPI==='cli' && ($argv[1]??'')==='--import-research') {
     try {

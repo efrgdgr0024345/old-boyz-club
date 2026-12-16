@@ -87,7 +87,7 @@ final class PilotSource {
             sleep(1);
             $curl = curl_init($url);
             curl_setopt_array($curl,[
-                CURLOPT_USERAGENT=>'OldBoyzClub/1.0 (+https://github.com/efrgdgr0024345/old-boyz-club)',
+                CURLOPT_USERAGENT=>'FinancialTies/1.0',
                 CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS, CURLOPT_TIMEOUT=>55, CURLOPT_CONNECTTIMEOUT=>10,
                 CURLOPT_FOLLOWLOCATION=>false,CURLOPT_ENCODING=>'',
                 CURLOPT_WRITEFUNCTION=>static function ($handle,$chunk) use (&$size,$limit,$out) {

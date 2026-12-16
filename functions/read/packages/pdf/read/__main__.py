@@ -108,7 +108,7 @@ def download(url):
     opener = urllib.request.build_opener(NoRedirect)
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "OldBoyzClub/1.0 (+https://github.com/efrgdgr0024345/old-boyz-club)"},
+        headers={"User-Agent": "FinancialTies/1.0"},
     )
     try:
         with opener.open(request, timeout=60) as response:

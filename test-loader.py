@@ -230,8 +230,17 @@ with tempfile.TemporaryDirectory() as tmp:
         request(pin_action='logout', pin_csrf=token(request('?pin=manage')))
         assert 'Extra Director' not in request('?suggest=1&q=Extra')
         assert 'Extra Director' not in request('?agents=1&suggest=1&q=Extra')
-        assert 'Enter your PIN' in request()
-        assert 'Computershare' in request(pin_action='login', pin_csrf=token(request()), pin=pin)
+        overview = request()
+        assert 'Financial Ties' in overview and 'BlueScope Steel' in overview
+        assert 'Refresh boards' not in overview and 'Enter your PIN' not in overview
+        assert 'Board records' in request('?companies=BHP')
+        assert 'Michelle Hinchliffe' in request('?q=Hinchliffe')
+        assert 'Extra Director' not in request('?companies=new-company',status=404)
+        for route in ('crawler','documents','review','agents','host','installer','identity','update_api','receipt'):
+            assert 'Enter your PIN' in request('?'+route+'=1'), route
+        assert 'Enter your PIN' in request('?crawler=1', task='start')
+        assert 'Enter your PIN' in request(refresh='invalid')
+        assert 'Computershare' in request(pin_action='login', pin_csrf=token(request('?crawler=1')), pin=pin)
         print('PASS PIN, installation, corrupt loader rejection, self-update, current release and re-login')
     finally:
         server.terminate()

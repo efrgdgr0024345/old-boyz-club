@@ -157,7 +157,7 @@ function hostReportText(?string $home): string {
         $lines[] = $line;
     };
 
-    $add('Old Boyz Club host report');
+    $add('Financial Ties host report');
     $add('generated: '.gmdate('c'));
     $add('');
 
@@ -441,7 +441,7 @@ function hostProbe(string $url): string {
         CURLOPT_CONNECTTIMEOUT => 4,
         CURLOPT_TIMEOUT => 8,
         CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_USERAGENT => 'OldBoyzClub/1.0',
+        CURLOPT_USERAGENT => 'FinancialTies/1.0',
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_RANGE => '0-0',

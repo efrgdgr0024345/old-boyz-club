@@ -1,4 +1,4 @@
-# Old Boyz Club
+# Financial Ties
 
 **[Started · 20-year ASX top 500 map](ROADMAP.md)** · [API choices, rate limits and historical data gaps](API-PLAN.md) · [Lessons learnt on the cPanel host](LESSONS-LEARNT.md)
 
@@ -56,7 +56,9 @@ The five refresh steps show both ASX lookups, both board documents and the final
 
 Open **2024 archive** to search 29 historical leadership profiles from the 2024 annual reports of BHP Group (10 directors and the group company secretary), Commonwealth Bank of Australia (9 directors) and Woolworths Group (9 directors). Appointment dates reflect the report wording and precision. Check the cited PDF page before relying on a result.
 
-## Install behind a PIN
+## Install Financial Ties
+
+After installation, the landing page opens the public directory without a PIN. Visitors can browse the release snapshot, search, compare companies, and explore the network. Private imports, reviews and collection controls are available only after unlocking **Workspace**. All Workspace tabs and application updates require the PIN. The MCP endpoint still requires its separate agent credentials.
 
 Upload **only loader.php** to a dedicated writable HTTPS directory. Restrict access during setup because the first visitor can claim the PIN. Use PHP 8.2–8.5 with curl, zip, mbstring, session, tokenizer, sodium and PDO SQLite (SQLite 3.33 or later). Allow outbound HTTPS to api.github.com and codeload.github.com, private temporary storage and a writable account directory outside the web root. For private repositories set OBC_GITHUB_TOKEN on the server with read access to contents and checks.
 
@@ -65,7 +67,7 @@ Upload **only loader.php** to a dedicated writable HTTPS directory. Restrict acc
 3. Review the commit and choose **Install this checked commit** within ten minutes. The installer verifies SHA-256 checksums, archives the previous loader and replaces loader.php when its checksum changes. Keep the hidden .obc-*.php markers and private .obc-* directory together when backing up. The PIN hash moves from temporary storage to private storage during the first GitHub check.
 4. Use **Updates** in the directory or open `loader.php?installer=1` to repeat the check. Use **Lock** to reach the sign-out screen. Use **Host** (`loader.php?host=1`) while signed in for a copyable report of the PHP version, extensions, disabled functions, Poppler and outbound HTTPS. The report does not include the PIN, the GitHub token or the signing key.
 
-The hosted directory starts from the release snapshot and prefers newer saved boards. Local imports stay in the development checkout. The shared header, navigation and progress UI live in `src/layout.php`. The build embeds `src/ui.css` and `src/ui.js` into that layout. The overview, directories, profiles, evidence panels and membership map live in `src/research.php`. Edit `src/directory.php` for page content, `src/documents.php` for hosted processing and `reports.php` for shared PDF parsers. Keep only public/ web-accessible in development. The standalone release bundles those sources to stay compatible with existing loaders. Run `php build.php` then `php manifest.php > release-manifest.json` and commit both generated files alongside source changes. Regenerate the manifest after any loader or snapshot change. Run `python3 test-loader.py` for an isolated installation and self-update test with simulated GitHub responses.
+The hosted directory starts from the release snapshot and prefers newer saved boards. Local imports stay in the development checkout. The shared header, navigation and progress UI live in `src/layout.php`. The build embeds `src/ui.css` and `src/ui.js` into that layout. The overview, directories, profiles, evidence panels and membership map live in `src/research.php`. Edit `src/directory.php` for page content, `src/documents.php` for hosted processing and `reports.php` for shared PDF parsers. Keep only public/ web-accessible in development. The standalone release bundles those sources to stay compatible with existing loaders. Edit `src/door.php` for the landing page. Run `php build.php` then `php manifest.php > release-manifest.json` and commit the updated index files, loader and manifest alongside source changes. Regenerate the manifest after any loader or snapshot change. Run `python3 test-loader.py` for an isolated installation and self-update test with simulated GitHub responses.
 
 ## Browse locally without a PIN
 
@@ -75,7 +77,7 @@ With PHP 8.2 or later, mbstring, PDO SQLite (SQLite 3.33 or later) and a writabl
 php -S 127.0.0.1:8041 -t public
 ```
 
-The directory starts with the facts in `snapshot.json`. Only serve the public directory. This local view has no web refresh controls.
+The directory starts with the facts in `snapshot.json`. Only serve the public directory. This local view has no web refresh controls. Use Workspace on loopback to set a local PIN. Local imports are visible in the development directory, so keep the development server private.
 
 ## Load the reports
 

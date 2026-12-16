@@ -8,7 +8,7 @@ function pageStart(string $title,string $nonce): void {
 <html lang="en-AU">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title><?=e($title)?> · Old Boyz Club</title>
+<title><?=e($title)?> · Financial Ties</title>
 <style nonce="<?=e($nonce)?>">
 #activity{padding:18px;background:#fff;border-radius:12px;margin:0 0 22px;box-shadow:0 10px 28px #1c1c1e14}#activity ol{padding-left:22px;font-size:14px;margin-bottom:0}#activity progress{width:100%;accent-color:#007aff}
 :root{--ink:#1c1c1e;--teal:#1c1c1e;--line:#e5e5ea;--muted:#8e8e93;--paper:#f2f2f7;--action:#007aff;--radius:12px}
@@ -85,11 +85,11 @@ function pageNav(string $active, array $scenario=[]): void {
 <label for="rail-toggle" class="scrim" aria-label="Close navigation"></label>
 <div class="rail">
 <label for="rail-toggle" class="rail-close">Close ×</label>
-<a class="word" href="?">Old Boyz Club</a>
+<a class="word" href="?overview=1"><img alt="" src="data:image/webp;base64,SMALLART">Financial Ties</a>
 <div class="tagline">Australian board connections</div>
 <nav aria-label="Main">
 <?php foreach ($tabs as $key=>$label):
-    $params = $key==='home'?[]:[($key==='workspace'?'crawler':$key)=>1];
+    $params = $key==='home'?['overview'=>1]:[($key==='workspace'?'crawler':$key)=>1];
     if (in_array($key,['network','method'],true)) $params += $scenario;
 ?>
 <a href="?<?=e(http_build_query($params))?>"<?=$key===$selected?' aria-current="page"':''?>><?=glyph($key)?><?=$label?></a>
@@ -98,7 +98,7 @@ function pageNav(string $active, array $scenario=[]): void {
 </div>
 <header class="appbar">
 <label for="rail-toggle" class="menu"><?=glyph('menu')?></label>
-<a href="?" class="compact">Old Boyz Club</a>
+<a href="?overview=1" class="compact"><img alt="" src="data:image/webp;base64,SMALLART">Financial Ties</a>
 <?php if ($active!=='agents'): ?>
 <form class="finder" role="search" method="get">
 <?=glyph('search')?><input id="find" type="search" name="q" autocomplete="off" aria-label="Search a person, company or ASX code" placeholder="Search a person, company or ASX code" value="<?=e($query)?>">
@@ -106,7 +106,7 @@ function pageNav(string $active, array $scenario=[]): void {
 </form>
 <details class="scope"><summary><?=glyph('data')?><?=$active==='crawler'?'Collection pilot':'Partial coverage'?> ⌄</summary>
 <div><b>Reviewed reports &amp; dated snapshots</b><p>Board observations and separately sourced relationships. Open a profile to check its dates and evidence. The IOZ pilot is separate.</p><a href="?evidence=1">View coverage →</a></div></details>
-<?php if (defined('OBC_DIRECTORY')): ?><a class="locking" href="?pin=manage"><?=glyph('lock')?> Lock</a><?php endif ?>
+<?php if (defined('OBC_DIRECTORY') || defined('FT_LOCAL_AUTH')): ?><a class="locking" href="?pin=manage"><?=glyph('lock')?> Lock</a><?php endif ?>
 <?php else: ?><span>Agent briefing</span><?php endif ?>
 </header>
 <div id="content" tabindex="-1"></div>
@@ -122,7 +122,7 @@ function pageNav(string $active, array $scenario=[]): void {
 }
 
 function pageEnd(): void {
-    echo '<footer class="colophon">Old Boyz Club &nbsp; / &nbsp; Australian board connections</footer></body>';
+    echo '<footer class="colophon">Financial Ties &nbsp; / &nbsp; Australian board connections</footer></body>';
 }
 
 function refreshButton(string $token, string $label): void {

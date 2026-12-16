@@ -199,3 +199,10 @@ body:has(.ref.open){overflow:hidden}
 .app .network-tools select{min-width:0}
 .app .network-tools label{min-width:0}
 @media(max-width:767px){.app .network-tools input[data-lookup]{width:100%;max-width:none}}
+
+.app .word,.app .compact{color:#081e2b;text-transform:uppercase;font-family:"Times New Roman",serif;letter-spacing:-.055em}
+.app .word{display:block;font-size:23px}
+.word img{display:block;width:100%;height:auto;margin-bottom:9px}
+.app .tagline{color:#08466a;margin-top:4px}
+.app .compact img{width:48px;vertical-align:middle;margin-right:6px}
+@media(max-width:600px){.app .compact{font-size:16px}.app .compact img{display:block;width:64px;margin:auto}}

@@ -119,7 +119,7 @@ function loadReports(bool $sec, bool $keep = false): void {
             if (is_file($path) && hash_file('sha256',$path) !== $report[4]) {
                 throw new RuntimeException("Unexpected $path preserved. Inspect it before importing.");
             }
-            download($url,$path,'OldBoyzClub/1.0',$report[4]);
+            download($url,$path,'FinancialTies/1.0',$report[4]);
         }
         $rows = cachedExtraction("data/$code.profiles.json",$key,
             static function () use ($path,$code,$report,$url) {
@@ -127,7 +127,7 @@ function loadReports(bool $sec, bool $keep = false): void {
                 $temp = tempnam(realpath('data'),'report-');
                 if (!$temp) throw new RuntimeException('Temporary storage unavailable');
                 try {
-                    download($url,$temp,'OldBoyzClub/1.0',$report[4]);
+                    download($url,$temp,'FinancialTies/1.0',$report[4]);
                     return profiles($code,$temp,"data/$code-board.txt");
                 } finally {
                     if (is_file($temp)) unlink($temp);

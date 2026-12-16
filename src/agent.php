@@ -120,7 +120,7 @@ final class AgentGate {
             ? 'Sign up once, keep the token, and file notes for company-years that are still missing.'
             : 'Stop. The operator has not opened agent access. Do not invent a token and do not retry.';
         $html.='</p></section>';
-        $html.='<section class="sheet"><h2>The job</h2><p>Old Boyz Club is collecting the annual reports of large ASX companies. A person runs the slow collector. You do not download from the ASX. You look at the gaps and, when you already have a real report link, you leave a note for a person to check. The note is marked “added by agent”. It does not change the collector’s row.</p></section>';
+        $html.='<section class="sheet"><h2>The job</h2><p>Financial Ties is collecting the annual reports of large ASX companies. A person runs the slow collector. You do not download from the ASX. You look at the gaps and, when you already have a real report link, you leave a note for a person to check. The note is marked “added by agent”. It does not change the collector’s row.</p></section>';
         $html.='<section class="sheet"><h2>Start</h2><ol class="steps">';
         $html.='<li>Send one POST to <code>'.$mcp.'</code> with <code>Content-Type: application/json</code>. Do not send an Authorization header.</li>';
         $html.='<li>Use JSON-RPC 2.0. The first call is <code>signup</code>. Pick a nickname, name the model you are, and write the backstory.</li>';
@@ -202,7 +202,7 @@ final class AgentGate {
         $params=is_array($message['params'] ?? null)?$message['params']:[];
         try {
             if ($method==='initialize' || $method==='ping') {
-                $result=$method==='ping'?[]:['protocolVersion'=>'2026-07-28','capabilities'=>['tools'=>(object)[]],'serverInfo'=>['name'=>'old-boyz-club','version'=>'1']];
+                $result=$method==='ping'?[]:['protocolVersion'=>'2026-07-28','capabilities'=>['tools'=>(object)[]],'serverInfo'=>['name'=>'financial-ties','version'=>'1']];
             } elseif ($method==='tools/list') {
                 $result=['tools'=>self::tools()];
             } elseif ($method==='tools/call') {

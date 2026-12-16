@@ -26,7 +26,7 @@ function downloadReport(string $code,string $file,callable $progress): void {
         $curl = curl_init(MIRROR.$code.'_2024.pdf');
         $size = $reported = 0;
         curl_setopt_array($curl,[
-            CURLOPT_USERAGENT=>'OldBoyzClub/1.0', CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+            CURLOPT_USERAGENT=>'FinancialTies/1.0', CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
             CURLOPT_CONNECTTIMEOUT=>10, CURLOPT_TIMEOUT=>90, CURLOPT_FOLLOWLOCATION=>false,
             CURLOPT_WRITEFUNCTION=>static function ($curl,$chunk) use ($out,&$size,&$reported,$progress) {
                 $size += strlen($chunk);
