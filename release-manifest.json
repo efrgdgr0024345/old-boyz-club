@@ -1,11 +1,11 @@
 {
     "version": 2,
     "files": {
-        "public/index.php": "b952adaaae1ea73b6f1f4c4196439439c98693374aeeb5dc48bc6283d039a751",
+        "public/index.php": "eb8c24e87fdea9be4026044c0c835649f170f79d235743b9cad5a8ecec193a57",
         "snapshot.json": "40972b66f4f54a9eb47e7e4bbb62ff7e8049e07d94531901daacf3a1e53b704f"
     },
     "bootstrap": {
         "path": "loader.php",
-        "sha256": "17c7a0c4c216e51750549a9a6ed1d83db9ef62f3083d75e39cb23fcce0a3bf25"
+        "sha256": "e80274e73eda6011fc8fe95a65f903ff4a3d592dc69bbda06052d65ed6409619"
     }
 }
