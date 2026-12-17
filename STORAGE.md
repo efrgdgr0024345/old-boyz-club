@@ -33,3 +33,5 @@ Prefer licensed structured appointment and departure feeds. Next use official HT
 5. By default retain links, hashes and minimal evidence. A link may change and a hash cannot reproduce lost content. Where licensing permits and long-term verification matters, save one immutable copy per hash in private object storage with a retention policy. Keep only the object key in SQL. Apply deletion rules only after a validated extraction and any required archive write.
 
 See [API policy](API-PLAN.md) for provider limits and planned coordination across workers.
+
+If the remote reader refuses its credential, discovery continues and each affected stored report remains a gap. Update the function credential under Host, then retry gaps. For recovery on a trusted computer with Poppler, run python3 read-stored.py WBC 2025 with the relevant ticker and year. This prompts for the live Workspace PIN, verifies the downloaded bytes and returns selected text pages for the server to parse. Only trusted operators should perform this step. The server can match the digest to a stored job but cannot independently verify the submitted text without a working reader.

@@ -59,6 +59,10 @@ def read(args):
     data = download(url)
     if stored and hashlib.sha256(data).hexdigest() != stored.group(1):
         raise Refuse("Stored report checksum mismatch")
+    return extract(data, binary)
+
+
+def extract(data, binary):
     if data[:5] != b"%PDF-":
         raise Refuse("Document is not a PDF")
     with tempfile.TemporaryDirectory() as tmp:

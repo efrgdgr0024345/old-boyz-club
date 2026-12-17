@@ -147,7 +147,17 @@ try {
         $process->sql("UPDATE jobs SET status='pending',digest=? WHERE place=1",[str_repeat('f',64)]);
         $process->command('step');
         expectPilot(str_contains($process->sql('SELECT reason FROM jobs WHERE place=1')->fetchColumn(),'checksum'));
-        unset($process);
+        $reading=$reader(null,$pdf,'digitaloceanspaces.com');
+        try { $process->acceptReading(2025,1,$reading); expectPilot(false); }
+        catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'matching')); }
+        $process->sql("UPDATE jobs SET status='pending',digest=? WHERE place=1",[$kept['digest']]);
+        $process->sql("UPDATE run SET state='running'");
+        $broken=new Pilot($storeHome,fn()=>null,fn()=>throw new RuntimeException('The reader refused the token.',401));
+        $broken->command('step');
+        expectPilot($broken->state()==='running' && $broken->sql('SELECT pause_until FROM run')->fetchColumn()===0);
+        $process->acceptReading(2025,1,$reading);
+        expectPilot($process->sql('SELECT status FROM jobs WHERE place=1')->fetchColumn()==='found');
+        unset($process,$broken);
         $link=ReportStore::url(ReportStore::load($storeHome),$kept['object']);
         expectPilot(str_contains($link,'X-Amz-Expires=60') && str_contains($link,'sjhd8w82.syd1.digitaloceanspaces.com') && !str_contains($link,$secret));
         expectPilot(ReportStore::allow($storeHome));

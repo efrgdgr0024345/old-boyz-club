@@ -1617,7 +1617,10 @@ final class RemoteRead {
     }
 
     private static function token(string $token): string {
-        return str_starts_with($token,'Authorization:') ? trim(substr($token,14)) : $token;
+        if (str_starts_with($token,'Authorization:')) $token=trim(substr($token,14));
+        // OpenWhisk also issues credentials as a namespace UUID and key.
+        if (preg_match('/^[0-9a-f-]{36}:[A-Za-z0-9._-]{16,200}$/iD',$token)) return 'Basic '.base64_encode($token);
+        return $token;
     }
 
     private static function valid(string $api,string $token,string $secret): bool {
@@ -1663,7 +1666,7 @@ final class RemoteRead {
         return self::ready($body);
     }
 
-    private static function ready(mixed $body): array {
+    public static function ready(mixed $body): array {
         if (!is_array($body)) throw new RuntimeException('The reader returned an unexpected answer.');
         if (isset($body['error'])) throw new RuntimeException(is_string($body['error']) ? self::safe($body['error']) : 'The reader failed.');
         $hash=$body['sha256'] ?? '';
@@ -1939,7 +1942,7 @@ final class Pilot {
         try {
             $run=$this->sql('SELECT * FROM run')->fetch();
             if ($action==='step' && $run['state']!=='running') return;
-            if ($run['pause_until']>time()) { $this->paceNote='Source cooldown.'; return; }
+            if ($action!=='start' && $run['pause_until']>time()) { $this->paceNote='Source cooldown.'; return; }
             if ($action==='retry') $this->sql("UPDATE jobs SET status='pending' WHERE status='gap'");
             if ($action!=='step') {
                 $this->sql("UPDATE run SET state='running'");
@@ -1998,6 +2001,32 @@ final class Pilot {
             $this->markPace(true);
             $this->process($job);
         } finally { fclose($lock); }
+    }
+
+    // A PIN-authenticated operator may run the same reader on another trusted machine.
+    public function acceptReading(int $year,int $place,array $result): void {
+        $answer=RemoteRead::ready($result);
+        $lock=fopen($this->home.'/coverage.lock','c');
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
+        try {
+            $job=$this->sql("SELECT * FROM jobs WHERE year=? AND place=? AND place>0 AND stage='extract'
+                AND status IN ('gap','pending') AND object IS NOT NULL AND remote IS NULL",[$year,$place])->fetch();
+            if (!$job || !hash_equals($job['digest'],$answer['sha256']) ||
+                $job['object']!==ReportStore::objectKey($year,$job['symbol'],$answer['sha256'])) {
+                throw new RuntimeException('No matching stored report awaiting extraction.');
+            }
+            $found=PilotSource::attendance(array_column($answer['pages'],'text'),array_column($answer['pages'],'n'));
+            if (!$found) throw new RuntimeException('No reliable attendance table.');
+            $this->db->beginTransaction();
+            $this->sql("UPDATE jobs SET status='found',reason=NULL,checked=?,people=?,page=?,facts=? WHERE year=? AND place=?",
+                [time(),$found['people'],$found['page'],$found['facts'],$year,$place]);
+            $this->sql("INSERT INTO events VALUES(?,?,'extract','found','Operator Poppler reader',?,?,?,?)",
+                [$year,$place,time(),$job['pdf'],$job['digest'],$answer['bytes']]);
+            $this->db->commit();
+        } finally {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            fclose($lock);
+        }
     }
 
     private function process(array $job): void {
@@ -2110,7 +2139,8 @@ final class Pilot {
             $status='gap';
             $reason=$error instanceof RuntimeException ? $error->getMessage() : 'Unexpected source format. Review required.';
             $data['remote']=null;
-            if (in_array($error->getCode(),[401,403,429],true)) {
+            // A reader credential failure does not restrict independent source discovery.
+            if ($reason!=='The reader refused the token.' && in_array($error->getCode(),[401,403,429],true)) {
                 $this->sql("UPDATE run SET state='paused',pause_until=?",[time()+900]);
             }
         } finally {
@@ -2817,9 +2847,18 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             exit('Sign in and reload the crawler.');
         }
         $action=$_POST['task'] ?? '';
-        if (!in_array($action,['start','pause','step','retry','fetch','finish'],true)) {
+        if (!in_array($action,['start','pause','step','retry','fetch','finish','reading'],true)) {
             http_response_code(422);
             exit('Unknown action');
+        }
+        if ($action==='reading') {
+            $raw=$_POST['reading']??null;
+            $result=is_string($raw) && strlen($raw)<=2000000 ? json_decode($raw,true,8) : null;
+            if (!is_array($result)) { http_response_code(422); exit('Invalid reading'); }
+            try { $db->acceptReading((int)($_POST['year']??0),(int)($_POST['place']??0),$result); }
+            catch (Throwable $error) { http_response_code(409); exit('Could not match report or read attendance.'); }
+            header('Content-Type: application/json');
+            exit('{"ok":true}');
         }
         if ($action==='finish') {
             $year=(int)($_POST['year']??0);
