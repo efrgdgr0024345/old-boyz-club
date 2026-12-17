@@ -10,23 +10,25 @@ Use [the catalogue and import guide](RESEARCH.md) to add people, companies, date
 
 Open **Workspace → Agents** and select **Start** to allow MCP connections. Copy the URL into the agent’s MCP client. Setup instructions and registration are available through the connection. **Stop** blocks new signups and subsequent calls while retaining credentials and review history. These controls require the workspace PIN and are independent of the collection pilot.
 
+Use `list_missing` to find missing PDFs and `submit_document` to submit a direct issuer annual report URL or ASX announcement PDF. For issuer links the server checks the ticker’s approved host and year in the path. It rejects redirects, custom ports, query strings and arbitrary addresses. ASX candidates require independent matching through the company’s announcement listing. The agent earns document credit after the complete PDF reaches storage. A research note alone does not close a document request.
+
 The PIN-protected Agents page shows all-time counts by agent number. Tool calls include registration and work requests, including unsuccessful submissions. Only filed notes count towards the review totals. MCP submissions publish immediately under **Companies** and **Evidence & coverage**, including older submissions. Each note carries its year, source when supplied, date, agent number and review status. The operator can inspect the nickname and model under **Workspace → Host**. Checking a note confirms it. Discarding it removes it from the directory and collection export while retaining the audit record. A report note does not create board seats or change network scores. The MCP tool retains its original name `insert_for_review` for existing clients.
 
 ## Automatic collection pilot
 
 After installing or updating via `loader.php`, sign in and open **Crawler → Start collection**. No company selection or API key is needed. The pilot ranks ASX equities by the value of holdings in BlackRock’s IOZ fund on the last trading day of each configured year from 2010 through 2025. These are ten holdings per year, a proxy for size that can differ from the full market-cap ranking. Confirm your rights to use the sources before collection.
 
-Select a company and year for the original holdings, ASX search, report link, PDF page, provisional names or a specific gap. **Gaps only** filters affected issuers. **Export JSON** includes past failures, including resolved ones. An attendance table can be incomplete or include retiring directors. The crawler’s private database starts empty. The existing Board network and cards use separate data.
+Select a company and year for the original holdings, ASX search, report link, PDF page, provisional names or a specific gap. **Gaps only** filters affected issuers. **Export JSON** includes past failures, including resolved ones. An attendance table can be incomplete or include retiring directors. The crawler’s private database starts empty. The directory and network index provisional names from successfully read, archived reports. Names are matched within an issuer only. A directory request refreshes its own index, without exposing private imports.
 
 [![Company coverage across three years and selected evidence](crawler.png)](STORAGE.md)
 
-Keep the page open while signed in or configure this cron entry under the same hosting account after installation. Replace the path with the installed loader. The worker takes one step each minute while a run is active. **Pause** lets the current transfer finish. **Resume** continues unfinished work. **Retry gaps** explicitly retries failed steps and can download failed PDFs again.
+Keep the page open while signed in or configure this cron entry under the same hosting account after installation. Replace the path with the installed loader. The worker records every scheduled call, even when idle. Automatic discovery runs on weekdays from 09:00 to 17:00 Australia/Sydney, with at least 60 seconds between transfers, up to 80 requests and 20 PDF operations daily. Only a signed-in operator can explicitly finish an already linked document outside this window. **Pause** lets the current transfer finish. **Resume** continues unfinished work. **Retry gaps** explicitly retries failed steps and can download failed PDFs again.
 
 ```cron
 * * * * * php /path/to/loader.php --crawl
 ```
 
-Both PHP environments need PDO SQLite, DOM and cURL. For extraction, enable proc_open and install Poppler pdftotext in /usr/bin or /usr/local/bin. Allow HTTPS to www.blackrock.com, www.asx.com.au and announcements.asx.com.au. Without Poppler, document links are still collected. A function saved on the signed-in Host page can read one approved ASX PDF when this server has no pdftotext. It returns the attendance pages only. The run is bounded to the dates in `PilotSource::DATES`. Review [source limits](API-PLAN.md) before scaling.
+Both PHP environments need PDO SQLite, DOM and cURL. For extraction, enable proc_open and install Poppler pdftotext in /usr/bin or /usr/local/bin. Allow HTTPS to www.blackrock.com, www.asx.com.au and announcements.asx.com.au. Configure private Spaces storage on the Host page. Without local Poppler, configure the PDF reader there too. Deploy the updated DigitalOcean action in `functions/read` separately with its Poppler bundle and existing secret for access to signed stored copies. Earlier readers only handle ASX originals. A remote result is rejected if its SHA-256 differs from the archived bytes. See the Crawler for the last cron call and per-director review flags. The run is bounded to the dates in `PilotSource::DATES`. Review [source limits](API-PLAN.md) before scaling.
 
 ## Reviewed documents and board cards
 

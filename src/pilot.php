@@ -18,17 +18,24 @@ final class PilotSource {
             throw new RuntimeException('Holdings date did not match '.$date);
         }
         $stocks = [];
+        $unlisted=0.0;
         foreach ($lines as $line) {
             $cells = str_getcsv($line,',','"','');
             if (($cells[3] ?? '') !== 'Equity' || ($cells[10] ?? '')!=='ASX - All Markets') continue;
             $value = str_replace(',','',$cells[4]);
             $symbol = $cells[0];
+            // Older IOZ files include a residual, unlisted holding with ticker "-".
+            if ($symbol==='-' && is_numeric($value)) {
+                $unlisted=max($unlisted,(float)$value);
+                continue;
+            }
             if (!is_numeric($value) || !is_numeric($cells[5]) || !preg_match('/^[A-Z0-9]{2,6}$/D',$symbol)
                 || empty($cells[1]) || isset($stocks[$symbol])) throw new RuntimeException('Invalid or repeated holding');
             $stocks[$symbol] = ['symbol'=>$symbol,'name'=>$cells[1],'weight'=>(float)$cells[5],'value'=>(float)$value];
         }
         if (count($stocks)<150 || count($stocks)>250) throw new RuntimeException('Incomplete IOZ equity list');
         usort($stocks,fn($a,$b)=>$b['value']<=>$a['value'] ?: strcmp($a['symbol'],$b['symbol']));
+        if ($unlisted >= $stocks[9]['value']) throw new RuntimeException('Unlisted holding affects top ten');
         return array_slice($stocks,0,10);
     }
 
@@ -75,14 +82,46 @@ final class PilotSource {
         return $urls[0];
     }
 
+    // Never fetch an arbitrary URL submitted over MCP. Match both the issuer
+    // and reporting year, keep redirects off, and leave other hosts for review.
+    const ISSUERS = [
+        'WBC'=>'www.westpac.com.au','CBA'=>'www.commbank.com.au','BHP'=>'www.bhp.com',
+        'ANZ'=>'www.anz.com','NAB'=>'www.nab.com.au','WES'=>'www.wesfarmers.com.au',
+        'CSL'=>'www.csl.com','WOW'=>'www.woolworthsgroup.com.au','MQG'=>'www.macquarie.com',
+        'TLS'=>'www.telstra.com.au','RIO'=>'www.riotinto.com','WDS'=>'www.woodside.com',
+        'FMG'=>'www.fortescue.com','WPL'=>'www.woodside.com','TCL'=>'www.transurban.com',
+        'GMG'=>'www.goodman.com','ALL'=>'www.aristocrat.com','WTC'=>'www.wisetechglobal.com'
+    ];
+
+    static function issuerPdf(string $url,string $symbol,int $year): bool {
+        $host=self::ISSUERS[$symbol]??'';
+        return $host!=='' && str_starts_with($url,'https://'.$host.'/')
+            && preg_match('~^https://[a-z0-9.-]+/[a-zA-Z0-9_./%-]+\.[pP][dD][fF]$~D',$url)
+            && !str_contains($url,'..') && !preg_match('/%(?!20)/',$url)
+            && str_contains($url,(string)$year) && preg_match('/annual[-_. ]*(?:integrated[-_ ]*)?report/i',str_replace('%20',' ',$url));
+    }
+
+    static function fetchIssuer(string $url,string $symbol,int $year,string $file): void {
+        if (!self::issuerPdf($url,$symbol,$year)) throw new RuntimeException('Unapproved report source');
+        self::download($url,$file,true);
+    }
+
     static function fetch(string $url,string $file): void {
         if (!preg_match(self::PDF,$url) && !str_starts_with($url,self::ASX) && !str_starts_with($url,self::FUND)) {
             throw new RuntimeException('Unapproved source');
         }
+        self::download($url,$file,preg_match(self::PDF,$url)===1);
+    }
+
+    static function fetchStored(array $config,string $object,string $file): void {
+        self::download(ReportStore::url($config,$object),$file,true);
+    }
+
+    private static function download(string $url,string $file,bool $pdf): void {
         $out = fopen($file,'xb');
         if (!$out) throw new RuntimeException('Cannot create private temporary file');
         $size = 0;
-        $limit = preg_match(self::PDF,$url) ? 80000000 : 5000000;
+        $limit = $pdf ? 80000000 : 5000000;
         try {
             sleep(1);
             $curl = curl_init($url);
@@ -148,8 +187,13 @@ final class PilotSource {
                 || !preg_match('/attend|meetings of|meetings held|directors.{0,3} meetings/i',$page)) continue;
             $lines=explode("\n",$page);
             $names=[];
+            $facts=[];
+            $former=false;
+            $heldFirst=preg_match('/\bHeld[a-z0-9]?\s+Attended[a-z0-9]?\b/',$page);
+            $attendedFirst=preg_match('/\bAttended\s*(?:\/|\s)\s*[Hh]eld[0-9]?\b/',$page);
             foreach ($lines as $i=>$line) {
                 $line=trim($line);
+                if (preg_match('/^former directors?$/iD',$line)) $former=true;
                 if (preg_match('~^(?:C )?\d{1,2}(?:/| +)\d{1,2}\b~',$line) && $i>0) $line=trim($lines[$i-1]).' '.$line;
                 if (!preg_match("~^([A-Z][\\pL.' -]{1,55}?)(?: ?\\(?\\d{1,2}\\)?)?(?: C)? +\\d{1,2}(?:/| +)\\d{1,2}(?: |$)~u",$line,$m)) continue;
                 $name=trim($m[1]);
@@ -164,13 +208,48 @@ final class PilotSource {
                 if (!preg_match('/^[A-Z][\pL.\x27-]*(?: (?:[A-Z][\pL.\x27-]*|van|de|von|der)){1,5}$/uD',$name)) continue;
                 if (!preg_match('/[a-z]/',$name)) continue; // A line of honours alone is not a name.
                 $names[$name]=true;
+                $fact=['former'=>$former];
+                if ($heldFirst!==$attendedFirst && preg_match('~^\s*(?:C )?(\d{1,2})(?:/| +)(\d{1,2})\b~',substr($line,strlen($m[1])),$pair)) {
+                    [$attended,$held]=$heldFirst?[(int)$pair[2],(int)$pair[1]]:[(int)$pair[1],(int)$pair[2]];
+                    if ($held>0 && $held>=$attended) $fact+=compact('attended','held');
+                }
+                $facts[$name]=$fact;
             }
             if (count($names)>=5 && count($names)<=20 && count($names)>count($best)) {
                 $best=self::stripFootnotes(array_keys($names));
+                $details=[];
+                foreach (array_keys($names) as $i=>$raw) {
+                    $clean=$best[$i]??null;
+                    if ($clean===null || count($names)!==count($best)) continue;
+                    $detail=$facts[$raw];
+                    if ($clean!==$raw && preg_match('/^'.preg_quote(substr($raw,-1),'/').'\. (.+)$/m',$page,$foot)) {
+                        if (preg_match('/^(Appointed|Retired|Resigned) as a Director(?: and [^.]*)? on (\d{1,2} [A-Z][a-z]+ \d{4})\./',$foot[1],$date)) {
+                            $d=DateTimeImmutable::createFromFormat('!j F Y',$date[2]);
+                            if ($d && $d->format('j F Y')===$date[2]) $detail[$date[1]==='Appointed'?'appointed':'departed']=$date[2];
+                        }
+                        if (preg_match('/^Chair(?:man)? of the Board(?: and|[.])/',$foot[1])) $detail['chair']=true;
+                    }
+                    $details[$clean]=$detail;
+                }
                 $pageNo=$numbers[$n] ?? ($n+1);
             }
         }
-        return $best ? ['people'=>json_encode($best,JSON_THROW_ON_ERROR),'page'=>$pageNo] : null;
+        // Only accept explicitly labelled fields immediately under a matched name.
+        if ($best) foreach ($pages as $n=>$page) {
+            if (!preg_match('/qualifications:|biography:/i',$page)) continue;
+            $person=null;
+            foreach (explode("\n",$page) as $line) {
+                $line=trim($line);
+                if ($person && preg_match('/^(Qualifications|Biography):\s+(.{3,600})$/iuD',$line,$m)) {
+                    $field=strtolower($m[1])==='biography'?'bio':'qualifications';
+                    if (!isset($details[$person][$field])) {
+                        $details[$person][$field]=$m[2];
+                        $details[$person][$field.'_page']=$numbers[$n]??($n+1);
+                    }
+                } else $person=isset($details[$line])?$line:null;
+            }
+        }
+        return $best ? ['people'=>json_encode($best,JSON_THROW_ON_ERROR),'page'=>$pageNo,'facts'=>json_encode($details,JSON_THROW_ON_ERROR)] : null;
     }
 
 }
@@ -206,14 +285,14 @@ final class RemoteRead {
         if (!rename($tmp,$home.'/reader.json')) throw new RuntimeException('Could not store the reader settings.');
     }
 
-    static function exchange(array $config,?string $activation,string $url): array {
-        if (!preg_match(PilotSource::PDF,$url)) throw new RuntimeException('The reader only accepts an approved ASX PDF link.');
+    static function exchange(array $config,?string $activation,string $url,?string $stored=null): array {
+        if (!$stored && !preg_match(PilotSource::PDF,$url)) throw new RuntimeException('The reader needs a stored document.');
         if (is_string($activation) && $activation!=='') {
             if (!preg_match('/^[0-9a-f]{32}$/D',$activation)) throw new RuntimeException('The reader job id was not valid.');
             $endpoint=preg_replace('~/actions/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$~','/activations/'.$activation,$config['api']);
             return self::interpret(self::request($config['token'],$endpoint,null),true);
         }
-        $payload=json_encode(['url'=>$url,'secret'=>$config['secret']],JSON_THROW_ON_ERROR);
+        $payload=json_encode(['url'=>$url,'stored_url'=>$stored,'secret'=>$config['secret']],JSON_THROW_ON_ERROR);
         return self::interpret(self::request($config['token'],$config['api'].'?blocking=true&result=true',$payload),false);
     }
 
@@ -462,53 +541,13 @@ final class ReportStore {
 }
 
 final class PilotPace {
-    static function plan(string $day): array {
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$day)) throw new InvalidArgumentException('Bad day');
-        $seed=hexdec(substr(hash('sha256','obc-pace-'.$day),0,8));
-        $roll=static function () use (&$seed): float {
-            $seed=(1103515245*$seed+12345)&0x7fffffff;
-            return $seed/0x7fffffff;
-        };
-        return [
-            'sleep_start'=>22*60+30+(int)($roll()*90),
-            'sleep_minutes'=>270+(int)($roll()*121),
-            'break1'=>10*60+30+(int)($roll()*120),
-            'break1_minutes'=>40+(int)($roll()*61),
-            'break2'=>14*60+(int)($roll()*150),
-            'break2_minutes'=>$roll()<0.3?0:25+(int)($roll()*56),
-            'day_pdfs'=>16+(int)($roll()*5),
-            'night_pdfs'=>2+(int)($roll()*4),
-        ];
-    }
-
-    static function clock(int $minute): string {
-        $minute=(($minute%1440)+1440)%1440;
-        $hour=intdiv($minute,60);
-        $show=$hour%12 ?: 12;
-        return $show.':'.sprintf('%02d',$minute%60).($hour<12?' am':' pm');
-    }
-
-    static function decision(int $minute,array $today,array $yesterday,int $nextAt,int $now,int $requests,int $dayPdfs,int $nightPdfs,int $nightRequests,bool $pdf): ?string {
-        $wake=self::sleeping($minute,$today,$yesterday);
-        if ($wake!==null) return 'Asleep until '.self::clock($wake).' Sydney time.';
-        $night=$minute<7*60 || $minute>=21*60;
-        if (!$night) {
-            foreach ([['break1','break1_minutes'],['break2','break2_minutes']] as [$start,$length]) {
-                if ($minute>=$today[$start] && $minute<$today[$start]+$today[$length]) return 'Day break until '.self::clock($today[$start]+$today[$length]).'.';
-            }
-        }
-        if ($nextAt>$now) return 'Waiting a few minutes.';
-        if ($requests>=80) return 'Daily ASX request limit reached.';
-        if ($night && ($nightPdfs>=$today['night_pdfs'] || $nightRequests>=16)) return 'Night downloads are done until morning.';
-        if (!$night && $pdf && $dayPdfs>=$today['day_pdfs']) return 'Daytime PDF limit reached.';
-        return null;
-    }
-
-    private static function sleeping(int $minute,array $today,array $yesterday): ?int {
-        $spill=$yesterday['sleep_start']+$yesterday['sleep_minutes'];
-        if ($spill>1440 && $minute<$spill-1440) return $spill-1440;
-        $end=$today['sleep_start']+$today['sleep_minutes'];
-        if ($minute>=$today['sleep_start']) return $end;
+    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf): ?string {
+        $at=$at->setTimezone(new DateTimeZone('Australia/Sydney'));
+        $hour=(int)$at->format('G');
+        if ((int)$at->format('N')>5 || $hour<9 || $hour>=17) return 'Outside Sydney business hours (Mon–Fri 9 am–5 pm).';
+        if ($requests>=80) return 'Daily request limit reached.';
+        if ($pdf && $pdfs>=20) return 'Daytime PDF limit reached.';
+        if ($next>$at->getTimestamp()) return 'Waiting for the next minute.';
         return null;
     }
 }
@@ -530,6 +569,8 @@ final class Pilot {
                 PRIMARY KEY(year,place), UNIQUE(year,symbol));
             CREATE TABLE IF NOT EXISTS events(
                 year INTEGER,place INTEGER,stage TEXT,status TEXT,reason TEXT,at INTEGER,source TEXT,hash TEXT,bytes INTEGER);
+            CREATE TABLE IF NOT EXISTS worker(id INTEGER PRIMARY KEY,last_cron INTEGER,message TEXT);
+            INSERT OR IGNORE INTO worker(id) VALUES(1);
             CREATE TABLE IF NOT EXISTS pace(
                 id INTEGER PRIMARY KEY, last_external INTEGER DEFAULT 0, next_external INTEGER DEFAULT 0, day TEXT DEFAULT '',
                 external_count INTEGER DEFAULT 0, pdf_count INTEGER DEFAULT 0, day_pdfs INTEGER DEFAULT 0,
@@ -540,6 +581,12 @@ final class Pilot {
         if (!in_array('remote',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN remote TEXT');
         if (!in_array('object',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN object TEXT');
         if (!in_array('archive_after',$names,true)) $this->db->exec('ALTER TABLE jobs ADD COLUMN archive_after INTEGER DEFAULT 0');
+        foreach (['facts'=>'TEXT','agent_note'=>'INTEGER','attempts'=>'INTEGER DEFAULT 0'] as $column=>$type) {
+            if (!in_array($column,$names,true)) $this->db->exec("ALTER TABLE jobs ADD COLUMN $column $type");
+        }
+        // Requeue just the historical rows rejected by the old all-or-nothing parser once.
+        $this->sql("UPDATE jobs SET status='pending',reason=NULL,attempts=1 WHERE place=0 AND status='gap'
+            AND reason='Invalid or repeated holding' AND attempts=0 AND year BETWEEN 2010 AND 2017");
         $pace=array_column($this->db->query('PRAGMA table_info(pace)')->fetchAll(),'name');
         foreach (['next_external'=>'INTEGER DEFAULT 0','day_pdfs'=>'INTEGER DEFAULT 0','night_pdfs'=>'INTEGER DEFAULT 0','night_requests'=>'INTEGER DEFAULT 0'] as $column=>$type) {
             if (!in_array($column,$pace,true)) $this->db->exec("ALTER TABLE pace ADD COLUMN $column $type");
@@ -558,7 +605,7 @@ final class Pilot {
     private function remoteCaller(): ?callable {
         if ($this->remote) return $this->remote;
         $config=RemoteRead::load($this->home);
-        return $config ? static fn(?string $activation,string $url)=>RemoteRead::exchange($config,$activation,$url) : null;
+        return $config ? static fn(?string $activation,string $url,?string $stored)=>RemoteRead::exchange($config,$activation,$url,$stored) : null;
     }
 
     function command(string $action): void {
@@ -568,11 +615,11 @@ final class Pilot {
         }
         if (!in_array($action,['start','retry','step'],true)) throw new RuntimeException('Unknown operation');
         $lock=fopen($this->home.'/coverage.lock','c');
-        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) return;
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) { $this->paceNote='Another worker is active.'; return; }
         try {
             $run=$this->sql('SELECT * FROM run')->fetch();
             if ($action==='step' && $run['state']!=='running') return;
-            if ($run['pause_until']>time()) return;
+            if ($run['pause_until']>time()) { $this->paceNote='Source cooldown.'; return; }
             if ($action==='retry') $this->sql("UPDATE jobs SET status='pending' WHERE status='gap'");
             if ($action!=='step') {
                 $this->sql("UPDATE run SET state='running'");
@@ -580,7 +627,8 @@ final class Pilot {
             }
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
             if ($this->canStore()) {
-                $held=$this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch();
+                $this->sql("UPDATE jobs SET stage='archive' WHERE status='pending' AND stage='extract' AND object IS NULL AND pdf IS NOT NULL");
+                $held=$this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND stage='extract' AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch();
                 if ($held) {
                     $why=$this->blocked(true);
                     if ($why===null) {
@@ -591,19 +639,47 @@ final class Pilot {
                     if ($why!=='Daytime PDF limit reached.') { $this->paceNote=$why; return; }
                 }
             }
-            $job=$this->sql("SELECT * FROM jobs WHERE status='pending' ORDER BY place=0 DESC,year DESC,place LIMIT 1")->fetch();
+            $job=$this->nextJob();
             if ($job) {
                 $pdf=in_array($job['stage'],['archive','extract'],true);
                 $why=$this->blocked($pdf);
+                if ($why==='Daytime PDF limit reached.') {
+                    $alternate=$this->nextJob(true);
+                    if ($alternate) { $job=$alternate; $pdf=false; $why=$this->blocked(false); }
+                }
                 if ($why!==null) { $this->paceNote=$why; return; }
                 $this->markPace($pdf);
                 $this->process($job);
             }
             if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status IN ('pending','running')")->fetchColumn()) {
-                $this->sql("UPDATE run SET state='finished'");
+                $this->sql("UPDATE run SET state='finished' WHERE state='running'");
             }
         } finally { fclose($lock); }
     }
+    public function nextJob(bool $discoveryOnly=false): ?array {
+        $filter=$discoveryOnly ? " AND stage NOT IN ('archive','extract')" : '';
+        return $this->sql("SELECT * FROM jobs WHERE status IN ('pending','running') $filter
+            ORDER BY CASE WHEN remote IS NOT NULL THEN 0 WHEN stage IN ('archive','extract') THEN 1
+                WHEN stage='resolve' THEN 2 ELSE 3 END,year DESC,place LIMIT 1")->fetch() ?: null;
+    }
+
+    // An operator can finish an already located document. No discovery or arbitrary URL input.
+    public function finishDocument(int $year,int $place): void {
+        $lock=fopen($this->home.'/coverage.lock','c');
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
+        try {
+            $job=$this->sql("SELECT * FROM jobs WHERE year=? AND place=? AND place>0 AND pdf IS NOT NULL
+                AND stage IN ('archive','extract') AND status!='found'",[$year,$place])->fetch();
+            if (!$job || !$this->canStore()) throw new RuntimeException('No document ready for storage.');
+            if ($this->sql('SELECT pause_until FROM run')->fetchColumn()>time()) throw new RuntimeException('Source cooldown.');
+            $r=$this->paceRow();
+            if ($r['external_count']>=80 || $r['pdf_count']>=20 || $r['next_external']>time()) throw new RuntimeException('Wait for the next transfer window.');
+            $job['stage']=$job['object']?'extract':'archive';
+            $this->markPace(true);
+            $this->process($job);
+        } finally { fclose($lock); }
+    }
+
     private function process(array $job): void {
         $year=$job['year'];
         $place=$job['place'];
@@ -628,12 +704,19 @@ final class Pilot {
             if ($stage==='extract' && $this->sql("SELECT 1 FROM jobs WHERE pdf=? AND digest IS NOT NULL AND (year!=? OR place!=?)",[$url,$year,$place])->fetchColumn()) {
                 throw new RuntimeException('PDF already retrieved for another company or year. Check the source.');
             }
+            if ($this->limitsLive() && in_array($stage,['archive','extract'],true) && !$this->canStore()) {
+                throw new RuntimeException('Configure private PDF storage before processing.');
+            }
             $reader=$this->remoteCaller();
             // An explicitly injected reader takes precedence, including on development hosts with Poppler.
             if ($stage==='extract' && ($this->remote!==null || !pdfReader())) {
                 if (!$reader) throw new RuntimeException('PDF linked. This host has no Poppler pdftotext, so the attendance table was not read.');
                 $pending=is_string($job['remote'] ?? null) && preg_match('/^[0-9a-f]{32}$/D',$job['remote']) ? $job['remote'] : null;
-                $answer=$reader($pending,$url);
+                $savedUrl=null;
+                if ($job['object'] && ReportStore::configured($this->home)) {
+                    $savedUrl=ReportStore::url(ReportStore::load($this->home),$job['object']);
+                }
+                $answer=$reader($pending,$url,$savedUrl);
                 if (($answer['state'] ?? '')==='wait') {
                     if (!preg_match('/^[0-9a-f]{32}$/D',$answer['id'] ?? '')) throw new RuntimeException('The reader job id was not valid.');
                     $status='running';
@@ -642,6 +725,7 @@ final class Pilot {
                 } else {
                     $hash=$answer['sha256'];
                     $size=$answer['bytes'];
+                    if ($job['digest'] && !hash_equals($job['digest'],$hash)) throw new RuntimeException('Reader checksum differs from stored PDF. Review required.');
                     if ($this->sql("SELECT 1 FROM jobs WHERE digest=? AND (year!=? OR place!=?)",[$hash,$year,$place])->fetchColumn()) {
                         throw new RuntimeException('Same PDF appeared for another company or year. Check the source.');
                     }
@@ -655,9 +739,16 @@ final class Pilot {
                     $status='found';
                 }
             } else {
-            ($this->transfer)($url,$file);
+            if ($stage==='extract' && $job['object'] && $this->limitsLive()) {
+                PilotSource::fetchStored(ReportStore::load($this->home),$job['object'],$file);
+            } elseif ($stage==='archive' && $this->limitsLive() && !preg_match(PilotSource::PDF,$url)) {
+                PilotSource::fetchIssuer($url,$job['symbol'],(int)$job['year'],$file);
+            } else {
+                ($this->transfer)($url,$file);
+            }
             $size=filesize($file);
             $hash=hash_file('sha256',$file);
+            if ($stage==='extract' && $job['digest'] && !hash_equals($job['digest'],$hash)) throw new RuntimeException('Stored report checksum mismatch.');
             switch ($stage) {
                 case 'ranking':
                     $ranking=PilotSource::ranking(file_get_contents($file),$year);
@@ -670,11 +761,18 @@ final class Pilot {
                     break;
                 case 'resolve':
                     $data['pdf']=PilotSource::pdfLink(file_get_contents($file));
-                    $next=$this->canStore() ? 'archive' : 'extract';
+                    if ($job['agent_note']) {
+                        $candidate=$this->sql('SELECT pdf FROM agent_intake WHERE id=?',[$job['agent_note']])->fetchColumn();
+                        if ($data['pdf']!==explode('#',(string)$candidate)[0]) $data['agent_note']=null;
+                    }
+                    $next='archive';
                     break;
                 case 'archive':
                     if (file_get_contents($file,false,null,0,5)!=='%PDF-') throw new RuntimeException('Document is not a PDF');
                     $data['digest']=$hash;
+                    if ($this->sql("SELECT 1 FROM jobs WHERE digest=? AND (year!=? OR place!=?)",[$hash,$year,$place])->fetchColumn()) {
+                        throw new RuntimeException('Duplicate document for a different company or year. Review required.');
+                    }
                     $data['object']=$this->storeFile($file,$hash,$job);
                     $data['archive_after']=0;
                     $next='extract';
@@ -704,10 +802,16 @@ final class Pilot {
                 $this->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage) VALUES(?,?,?,?,?,'search')",
                     [$year,$i+1,$stock['symbol'],$stock['name'],$stock['weight']]);
             }
+            if ($stage==='archive' && $status==='gap' && $job['agent_note'] && !$job['listing']) {
+                // A failed issuer lead must not shut down independent discovery.
+                $next='search';
+                $status='pending';
+                $data+=['pdf'=>null,'agent_note'=>null];
+            }
             $data+=['stage'=>$next,'status'=>$status,'reason'=>$reason,'checked'=>time()];
             $set=implode('=?,',array_keys($data)).'=?';
             $this->sql("UPDATE jobs SET $set WHERE year=? AND place=?",[...array_values($data),$year,$place]);
-            $this->sql('INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)',[$year,$place,$stage,$status,$reason,time(),$url,$hash,$size]);
+            $this->sql('INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)',[$year,$place,$stage,$reason && $next==='search'?'gap':$status,$reason,time(),$url,$hash,$size]);
             $this->db->commit();
         } catch(Throwable $error) { $this->db->rollBack(); throw $error; }
     }
@@ -730,29 +834,28 @@ final class Pilot {
         return $row;
     }
 
-    private function sydneyMinute(): int {
-        $now=new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney'));
-        return (int)$now->format('G')*60+(int)$now->format('i');
-    }
-
-    private function blocked(bool $pdf): ?string {
+    public function blocked(bool $pdf): ?string {
         if (!$this->limitsLive()) return null;
-        $row=$this->paceRow();
-        $now=new DateTimeImmutable('now', new DateTimeZone('Australia/Sydney'));
-        return PilotPace::decision($this->sydneyMinute(),PilotPace::plan($now->format('Y-m-d')),PilotPace::plan($now->modify('-1 day')->format('Y-m-d')),(int)($row['next_external'] ?? 0),time(),(int)$row['external_count'],(int)($row['day_pdfs'] ?? 0),(int)($row['night_pdfs'] ?? 0),(int)($row['night_requests'] ?? 0),$pdf);
+        $r=$this->paceRow();
+        return PilotPace::decision(new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf);
     }
 
     private function markPace(bool $pdf): void {
         if (!$this->limitsLive()) return;
-        $row=$this->paceRow();
-        $minute=$this->sydneyMinute();
-        $night=$minute<7*60 || $minute>=21*60;
-        $gap=random_int(120,360);
-        if (random_int(1,8)===1) $gap+=random_int(600,1200);
-        $this->sql('UPDATE pace SET last_external=?, next_external=?, day=?, external_count=?, pdf_count=?, day_pdfs=?, night_pdfs=?, night_requests=? WHERE id=1',[
-            time(),time()+$gap,$row['day'],(int)$row['external_count']+1,(int)$row['pdf_count']+($pdf?1:0),
-            (int)($row['day_pdfs'] ?? 0)+((!$night && $pdf)?1:0),(int)($row['night_pdfs'] ?? 0)+(($night && $pdf)?1:0),(int)($row['night_requests'] ?? 0)+($night?1:0)
-        ]);
+        $r=$this->paceRow();
+        $this->sql('UPDATE pace SET last_external=?,next_external=?,day=?,external_count=?,pdf_count=? WHERE id=1',
+            [time(),time()+60,$r['day'],(int)$r['external_count']+1,(int)$r['pdf_count']+(int)$pdf]);
+    }
+
+    public function scheduled(): void {
+        $this->sql("UPDATE worker SET last_cron=?,message='Started' WHERE id=1",[time()]);
+        try {
+            $this->command('step');
+            $this->sql('UPDATE worker SET message=? WHERE id=1',[$this->paceNote ?: $this->state()]);
+        } catch (Throwable $e) {
+            $this->sql("UPDATE worker SET message='Worker failed. Check PHP cron log.' WHERE id=1");
+            throw $e;
+        }
     }
 
     private function canStore(): bool {
@@ -760,6 +863,8 @@ final class Pilot {
     }
 
     private function storeFile(string $file,string $hash,array $job): string {
+        $tail=file_get_contents($file,false,null,max(0,filesize($file)-2048));
+        if (!str_contains($tail,'%%EOF')) throw new RuntimeException('Incomplete PDF. End marker missing.');
         $existing=$this->sql("SELECT object FROM jobs WHERE digest=? AND object IS NOT NULL AND object!='' LIMIT 1",[$hash])->fetchColumn();
         if (is_string($existing) && $existing!=='') return $existing;
         $config=ReportStore::load($this->home) ?? [];

@@ -87,6 +87,10 @@ final class AgentGate {
             $names=array_column($db->query('PRAGMA table_info(agent_intake)')->fetchAll(),'name');
             if (!in_array($column,$names,true)) $db->exec("ALTER TABLE agent_intake ADD COLUMN $column $type");
         }
+        if (self::hasJobs($db)) {
+            $columns=$db->query('PRAGMA table_info(jobs)')->fetchAll(PDO::FETCH_COLUMN,1);
+            if (!in_array('agent_note',$columns,true)) $db->exec('ALTER TABLE jobs ADD COLUMN agent_note INTEGER');
+        }
         $db->exec('CREATE INDEX IF NOT EXISTS agent_company_year ON agent_intake(symbol,year,status)');
         $nameColumns=array_column($db->query('PRAGMA table_info(agent_names)')->fetchAll(),'name');
         if (!in_array('backstory',$nameColumns,true)) $db->exec('ALTER TABLE agent_names ADD COLUMN backstory TEXT');
@@ -105,9 +109,11 @@ final class AgentGate {
 
     static function missing(PDO $db): array {
         if (!self::hasJobs($db)) return [];
-        return $db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs j WHERE place>0 AND status IN ('gap','pending')
-            AND NOT EXISTS (SELECT 1 FROM agent_intake i WHERE i.year=j.year AND i.symbol=j.symbol AND i.status IN ('unchecked','checked'))
-            ORDER BY year DESC, place LIMIT 200")->fetchAll();
+        $rows=$db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs
+            WHERE place>0 AND status IN ('gap','pending') AND object IS NULL AND pdf IS NULL AND agent_note IS NULL
+            ORDER BY year DESC,place LIMIT 200")->fetchAll();
+        foreach ($rows as &$row) $row['issuer_host']=PilotSource::ISSUERS[$row['symbol']]??null;
+        return $rows;
     }
 
     static function errors(PDO $db): array {
@@ -143,6 +149,14 @@ final class AgentGate {
             SUM(w.waiting) waiting, SUM(w.checked) checked, SUM(w.discarded) discarded
         FROM work w LEFT JOIN agent_names a ON a.key_id=w.key_id
         GROUP BY a.rowid ORDER BY seen DESC, number LIMIT 21 OFFSET $offset")->fetchAll();
+        $credit=[];
+        if (self::hasJobs($db)) {
+            $credit=$db->query("SELECT a.rowid,count(DISTINCT j.digest) FROM jobs j
+                JOIN agent_intake i ON i.id=j.agent_note JOIN agent_names a ON a.key_id=i.key_id
+                WHERE j.object IS NOT NULL AND j.object!='' GROUP BY a.rowid")->fetchAll(PDO::FETCH_KEY_PAIR);
+        }
+        foreach ($rows as &$row) $row['stored']=(int)($credit[$row['number']]??0);
+        unset($row);
         $db->commit();
         $next=count($rows)>20;
         if ($next) array_pop($rows);
@@ -176,15 +190,48 @@ final class AgentGate {
         return (int)$db->lastInsertId();
     }
 
+    private static function submitDocument(string $home,PDO $db,array $args,array $key): string {
+        $symbol=strtoupper(trim((string)($args['symbol']??'')));
+        $year=(int)($args['year']??0);
+        $url=explode('#',trim((string)($args['pdf']??'')))[0];
+        $asx=preg_match(PilotSource::PDF,$url);
+        if (!$asx && !PilotSource::issuerPdf($url,$symbol,$year)) {
+            throw new RuntimeException('Use a direct ASX announcement PDF or a matching issuer annual report URL with the year. Other links need operator review.');
+        }
+        $lock=fopen($home.'/coverage.lock','c');
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Collection busy. Try again shortly.');
+        $db->beginTransaction();
+        try {
+            $q=$db->prepare('SELECT * FROM jobs WHERE year=? AND symbol=? AND place>0');
+            $q->execute([$year,$symbol]);
+            $job=$q->fetch();
+            if (!$job || $job['object'] || $job['agent_note'] || $job['pdf'] || !in_array($job['status'],['gap','pending'],true)) {
+                throw new RuntimeException('No open document request for this company-year.');
+            }
+            $id=self::propose($db,$year,$symbol,'Annual report located.',$url,$key['key_id'],$key['nickname'],$key['model']);
+            // ASX links are matched against the issuer announcement before archiving.
+            $db->prepare("UPDATE jobs SET stage=?,status='pending',pdf=?,agent_note=?,reason=NULL,listing=NULL,title=NULL
+                WHERE year=? AND symbol=?")->execute([$asx?'search':'archive',$asx?null:$url,$id,$year,$symbol]);
+            $db->exec("UPDATE run SET state='running' WHERE state='finished'");
+            $db->commit();
+            return json_encode(['id'=>$id,'status'=>'queued','stored'=>false,'symbol'=>$symbol,'year'=>$year],JSON_THROW_ON_ERROR);
+        } catch (Throwable $e) { $db->rollBack(); throw $e; }
+        finally { fclose($lock); }
+    }
+
     static function review(PDO $db,int $id,string $decision): void {
         if (!in_array($decision,['check','discard'],true) || $id<1) throw new RuntimeException('Unknown review.');
         $status=$decision==='check'?'checked':'discarded';
         $update=$db->prepare("UPDATE agent_intake SET status=? WHERE id=? AND status='unchecked'");
         $update->execute([$status,$id]);
+        if ($decision==='discard' && $update->rowCount() && self::hasJobs($db)) {
+            $db->prepare("UPDATE jobs SET agent_note=NULL,pdf=NULL,stage='search',status='pending',reason=NULL
+                WHERE agent_note=? AND object IS NULL AND status!='running'")->execute([$id]);
+        }
         if ($update->rowCount()!==1) throw new RuntimeException('That note is no longer waiting.');
     }
 
-    private const WORK = 'Help locate missing ASX annual reports. Use list_missing and list_errors to find gaps. Only submit evidence you already have. Never download from the ASX or request the workspace PIN. Use insert_for_review for a missing company-year with a short note and a verified HTTPS report link when available. Your note and link appear immediately as public company evidence with your agent number. Review is optional. Never submit private data.';
+    private const WORK = 'Find original annual reports. Use list_missing and submit_document with the company, year and direct PDF link. Prefer the listed issuer host. Do not download from the ASX or request a PIN. The system stores and processes the PDF. A queued lead is not a stored report. Never submit private data. Notes are public and do not complete document requests.';
     private const SIGNUP = 'Call signup once with no Authorization header. Supply a unique nickname, your actual model and a backstory as described in tools/list. Save the returned token privately. It is shown only once. Reconnect to this endpoint with Authorization: Bearer <token> for all later requests and refresh tools/list. Reuse your saved token if you have one.';
 
     static function dispatch(string $home,string $body,string $authorization): array {
@@ -268,6 +315,7 @@ final class AgentGate {
             self::log($db,$data,$name);
             if ($name==='list_missing') $text=json_encode(self::missing($db),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
             elseif ($name==='list_errors') $text=json_encode(self::errors($db),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+            elseif ($name==='submit_document') $text=self::submitDocument($home,$db,$args,$data);
             elseif ($name==='insert_for_review') {
                 $id=self::propose($db,(int)($args['year'] ?? 0),(string)($args['symbol'] ?? ''),(string)($args['note'] ?? ''),(string)($args['pdf'] ?? ''),(string)$data['key_id'],(string)$data['nickname'],(string)$data['model']);
                 $text=json_encode(['id'=>$id,'flag'=>'added by agent','published'=>true,'status'=>$db->query('SELECT status FROM agent_intake WHERE id='.(int)$id)->fetchColumn(),'key_id'=>$data['key_id'],'nickname'=>$data['nickname'],'model'=>$data['model']],JSON_THROW_ON_ERROR);
@@ -352,8 +400,10 @@ final class AgentGate {
         if ($key['nickname']==='') return [$intro];
         return [
             $intro,
-            ['name'=>'list_missing','description'=>'List pending or gap company-years without published contributions.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
+            ['name'=>'list_missing','description'=>'List company-years still needing a PDF, including the approved issuer host when known.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'list_errors','description'=>'List gap reasons and recent failed collection events.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
+            ['name'=>'submit_document','description'=>'Queue a direct HTTPS annual report PDF. Use issuer_host with annual report and year in the path, or an ASX announcement link to cross-check. No redirects or query strings. Storage and reading are performed by the system.',
+                'inputSchema'=>['type'=>'object','properties'=>['symbol'=>['type'=>'string'],'year'=>['type'=>'integer'],'pdf'=>['type'=>'string','maxLength'=>300]],'required'=>['symbol','year','pdf'],'additionalProperties'=>false]],
             ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. The note and link publish immediately with your agent number. Operators can check or discard them later.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
         ];
     }
@@ -466,19 +516,19 @@ function agentDashboard(?string $home,string $endpoint,string $csrf): void {
 <?php endforeach ?>
 </dl>
 <div class="records"><table aria-label="All-time work by agent">
-<thead><tr><th scope="col">Agent</th><th scope="col">Tool calls</th>
+<thead><tr><th scope="col">Agent</th><th scope="col">Tool calls</th><th scope="col">PDFs stored</th>
 <?php foreach ($columns as $label): ?><th scope="col"><?=$label?></th><?php endforeach ?>
 <th scope="col">Last active (UTC)</th></tr></thead>
 <tbody>
 <?php foreach ($rows as $row): ?>
 <tr><td><strong><?=glyph('agent')?><?=$row['number']===null?'Unassigned':sprintf('Agent %02d',$row['number'])?></strong></td>
-<?php foreach (['calls'=>'Tool calls']+$columns as $key=>$label): ?>
+<?php foreach (['calls'=>'Tool calls','stored'=>'PDFs stored']+$columns as $key=>$label): ?>
 <td data-label="<?=$label?>"><span class="<?=$row[$key]>0?$key:'zero'?>"><?=number_format($row[$key])?></span></td>
 <?php endforeach ?>
 <td data-label="Last active (UTC)"><time datetime="<?=gmdate('c',$row['seen'])?>"><?=gmdate('j M Y · H:i',$row['seen'])?></time></td></tr>
 <?php endforeach ?>
 <?php if (!$rows): ?>
-<tr><td colspan="7" class="empty"><?=$page>1?'No more agents.':'No agent activity yet.'?></td></tr>
+<tr><td colspan="8" class="empty"><?=$page>1?'No more agents.':'No agent activity yet.'?></td></tr>
 <?php endif ?>
 </tbody></table></div>
 <?php pager('page',$next,'agent-work',['agents'=>1,'page'=>$page]); ?>

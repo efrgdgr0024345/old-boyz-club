@@ -690,7 +690,7 @@ th{background:#edf4ed}td:before{display:block;font-weight:bold;content:"Provider
 <b><?=$bytes($snapshotBytes+$cacheBytes+$storeBytes)?> · active board data</b>
 <p><?=$bytes($snapshotBytes)?> release snapshot + <?=$bytes($storeBytes)?> research database<?php if ($hosted): ?> + <?=$bytes($cacheBytes)?> private board cache, extracts, reviews and refresh log<?php endif ?>.</p>
 <?php if ($hosted && is_file($home.'/coverage.sqlite')): ?>
-<p><a href="?crawler=1">Historical crawler</a> · <?=$bytes(filesize($home.'/coverage.sqlite'))?> private SQLite database, counted separately. Provisional names are excluded from the totals above.</p>
+<p><a href="?crawler=1">Historical crawler</a> · <?=$bytes(filesize($home.'/coverage.sqlite'))?> private SQLite database, counted separately. Stored attendance observations are indexed separately from manual imports.</p>
 <?php endif ?>
 <small>Excludes code, old releases, installer files and local imports. The hosted app keeps no permanent PDF copies.</small>
 <details><summary>How documents become records</summary>

@@ -339,7 +339,7 @@ $note=$db->value('SELECT id FROM contributions WHERE company=? AND year=? ORDER 
 <?php endforeach ?></tr><?php endforeach ?></tbody></table></div>
 <?php pager('companiesPage',$more); contributionList($db); ?>
 <div class="panel"><h2>Limits of the collection</h2><p>The bundled annual reports are held on a third-party mirror. File checks confirm matching bytes, not the accuracy of every claim. Macquarie Group includes only shared directors identified in the Bank report.</p>
-<p>The planned history covers 500 ASX operating companies across 2006–2025. The <a href="?crawler=1">IOZ collection pilot</a> uses fund holdings as a size proxy and stays separate from this dataset.</p>
+<p>The planned history covers 500 ASX operating companies across 2006–2025. The <a href="?crawler=1">IOZ collection pilot</a> uses fund holdings as a size proxy. Stored reports contribute provisional attendance records. A shared table does not establish simultaneous service.</p>
 <small>Dataset revision <?=e($db->value("SELECT substr(seed,1,12)||'-'||revision FROM state"))?></small></div>
 <?php
 }

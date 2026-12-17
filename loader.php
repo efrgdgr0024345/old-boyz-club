@@ -1390,7 +1390,7 @@ if (PHP_SAPI === 'cli' && in_array($argv[1] ?? '', ['--crawl','--import-research
     fclose($lock);
     $pilot=new Pilot($home);
     // Only advance a run explicitly started on the signed-in Crawler page.
-    $pilot->command('step');
+    $pilot->scheduled();
     echo $pilot->state().($pilot->paceNote!==''?' · '.$pilot->paceNote:'')."\n";
     exit;
 }

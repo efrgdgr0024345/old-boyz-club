@@ -24,6 +24,20 @@ function pilotStage(string $stage): string {
     return ['ranking'=>'Year-end holdings','search'=>'Annual report search','resolve'=>'PDF link','archive'=>'Stored report','extract'=>'Director extraction'][$stage];
 }
 
+function reportGaps(array $job): array {
+    if (!$job['people']) return [];
+    $facts=json_decode($job['facts']??'{}',true);
+    $gaps=[];
+    foreach (json_decode($job['people'],true) as $name) {
+        $f=$facts[$name]??[];
+        $fields=['appointed'=>'appointment','attended'=>'attendance','bio'=>'biography','qualifications'=>'qualifications'];
+        if (!empty($f['former'])) $fields['departed']='departure';
+        $missing=array_values(array_diff_key($fields,$f));
+        if ($missing) $gaps[$name]=$missing;
+    }
+    return $gaps;
+}
+
 function crawlerPage(?string $home,?string $csrf,string $nonce): void {
     $db=$home && extension_loaded('pdo_sqlite') ? new Pilot($home) : null;
     if ($_SERVER['REQUEST_METHOD']==='POST') {
@@ -32,9 +46,18 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             exit('Sign in and reload the crawler.');
         }
         $action=$_POST['task'] ?? '';
-        if (!in_array($action,['start','pause','step','retry','fetch'],true)) {
+        if (!in_array($action,['start','pause','step','retry','fetch','finish'],true)) {
             http_response_code(422);
             exit('Unknown action');
+        }
+        if ($action==='finish') {
+            $year=(int)($_POST['year']??0);
+            $place=(int)($_POST['place']??0);
+            try { $db->finishDocument($year,$place); }
+            catch (RuntimeException $ex) { http_response_code(409); exit(e($ex->getMessage())); }
+            $symbol=$db->sql('SELECT symbol FROM jobs WHERE year=? AND place=?',[$year,$place])->fetchColumn();
+            header('Location: ?crawler=1&ticker='.rawurlencode($symbol).'&period='.$year.'#evidence',true,303);
+            return;
         }
         if ($action==='fetch') {
             $year=(int)($_POST['year'] ?? 0);
@@ -64,7 +87,9 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         return;
     }
     header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    $worker=$db?->sql('SELECT last_cron,message FROM worker WHERE id=1')->fetch();
     $jobs=$db?->jobs() ?? [];
+    $stored=count(array_filter($jobs,fn($j)=>!empty($j['object'])));
     $contributions=[];
     if ($db && $db->sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_intake'")->fetchColumn()) {
         foreach ($db->sql(AgentGate::EVIDENCE_SQL.' ORDER BY i.id DESC') as $note) {
@@ -76,13 +101,15 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         header('Content-Disposition: attachment; filename="board-coverage.json"');
         foreach ($jobs as $i=>$job) {
             if ($job['people']) $jobs[$i]['people']=json_decode($job['people'],true);
+            $jobs[$i]['review']=reportGaps($job);
+            if ($job['facts']) $jobs[$i]['facts']=json_decode($job['facts'],true);
             unset($jobs[$i]['remote']);
             $jobs[$i]['contributions']=$contributions[$job['symbol']][$job['year']] ?? [];
             $jobs[$i]['source']=$job['place'] ? PilotSource::search($job['symbol'],$job['year']) : PilotSource::FUND.PilotSource::DATES[$job['year']];
         }
         echo json_encode(['as_of'=>gmdate('c'),'basis'=>'Top ten year-end IOZ equities. Place zero marks the annual holdings file.',
             'scope'=>'Provisional attendance evidence only. Exact dates, identities and completeness unverified.',
-            'jobs'=>$jobs,'history'=>$db->sql('SELECT * FROM events ORDER BY rowid')->fetchAll()],
+            'worker'=>$worker,'jobs'=>$jobs,'history'=>$db->sql('SELECT * FROM events ORDER BY rowid')->fetchAll()],
             JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES);
         return;
     }
@@ -92,7 +119,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
     $target=count($years)*10;
     $matrix=$rankings=$issuers=$missing=[];
     $found=$gaps=$listed=0;
-    $next=null;
+    $next=$db?->nextJob();
     foreach ($jobs as $j) {
         if (!$j['place']) $rankings[$j['year']]=$j;
         else {
@@ -105,7 +132,6 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             $gaps+=$j['place'] ? 1 : 10;
             if ($j['place']) $missing[$j['symbol']]=true;
         }
-        if ($j['status']==='running' || ($j['status']==='pending' && (!$next || (!$j['place'] && $next['place'])))) $next=$j;
     }
     $onlyGaps=isset($_GET['gaps']);
     $visible=$onlyGaps ? array_intersect_key($issuers,$missing) : $issuers;
@@ -188,6 +214,18 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php endif ?></form>
 <?php endif ?></div>
 <p class="callout">Fund holdings are a size proxy. Agent contributions appear in the directory. Table counts track automated extraction. Export JSON includes the entire run and failure history, even with Gaps only selected.</p>
+<?php if ($worker): ?>
+<section class="c-panel"><h2>Document collection</h2>
+<p><b><?=$stored?> full PDFs stored</b> · <?=$found?> attendance tables read · <?=count(array_filter($jobs,fn($j)=>$j['pdf'] && !$j['object']))?> linked without a stored copy</p>
+<p>Automatic discovery runs Monday to Friday, 9 am–5 pm Sydney time.
+Last cron call: <?=$worker['last_cron'] ? gmdate('j M Y H:i:s',$worker['last_cron']).' UTC · '.e($worker['message']??'') : 'No call recorded since this update'?>.</p>
+<?php if ($running && !$db->blocked(false) && time()-(int)$worker['last_cron']>300): ?>
+<p class="c-warning">No scheduled call in the last five minutes. Check the hosting account’s cron command and PHP error log.</p>
+<?php endif ?>
+<?php if (!ReportStore::configured($home)): ?><p class="c-warning">Set up private PDF storage under Host to archive and process reports.</p><?php endif ?>
+<?php if ($running && $why=$db->blocked(in_array($next['stage']??'',['archive','extract'],true))): ?><p><?=e($why)?></p><?php endif ?>
+</section>
+<?php endif ?>
 <div class="c-stats">
 <?php foreach (['Ranked slots'=>$listed,'Tables found'=>$found,'Missing evidence'=>$gaps,'Awaiting work'=>$target-$found-$gaps] as $label=>$number): ?>
 <div class="c-stat"><b><?=$number?><?=$label==='Ranked slots'?'<em> / '.$target.'</em>':''?></b><?=$label?></div>
@@ -199,7 +237,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php if (!$db): ?><p class="c-warning"><?=$home?'Enable PHP pdo_sqlite to store crawl results.':'Use the signed-in loader to start collection.'?></p><?php endif ?>
 <?php if ($db && !pdfReader()): ?><p class="c-warning"><?=RemoteRead::configured($home) ? 'This server has no Poppler pdftotext. The configured function reads one approved annual report at a time and returns the attendance pages. A page that does not match stays a gap.' : 'PDF links can still be collected. Reading names out of a new annual report needs Poppler pdftotext, which this host does not have. The link is kept and the step is recorded as a gap.'?></p><?php endif ?>
 <?php if ($until>time()): ?><p class="c-warning">The source refused a request. Collection is on hold until at least <?=gmdate('H:i:s',$until)?> UTC. Check the provider’s access terms before resuming.</p><?php endif ?>
-<?php if ($running): ?><p class="c-muted">Keep this page open for browser processing. A configured cron worker can continue after you leave. <noscript>JavaScript is off. Configure the cron worker to continue.</noscript></p><?php endif ?>
+<?php if ($running): ?><p class="c-muted">Closing this page does not stop the scheduled worker. <noscript>JavaScript is off. Configure the cron worker to continue.</noscript></p><?php endif ?>
 <?php foreach ($rankings as $r): if ($r['status']==='gap'): ?>
 <div class="c-warning"><b><?=$r['year']?> · 10 companies unresolved.</b> <?=e($r['reason'])?> <a href="<?=e(PilotSource::FUND.PilotSource::DATES[$r['year']])?>">Holdings CSV</a></div>
 <?php endif; endforeach ?>
@@ -248,6 +286,10 @@ if ($openYears && $current['status']!=='gap'): ?>
 <form method="post" action="?crawler=1"><input type="hidden" name="csrf" value="<?=e($csrf)?>"><input type="hidden" name="task" value="fetch"><input type="hidden" name="year" value="<?=$year?>"><input type="hidden" name="place" value="<?=(int)$current['place']?>"><button>Download report</button></form>
 <p class="c-muted">The file address is created when you click and stops working after one minute.<?=$current['page']?' Page '.$current['page'].'.':''?></p>
 <?php elseif ($current['pdf']): ?><p class="c-muted">The stored copy is not ready yet.</p><?php endif ?>
+<?php if ($current['pdf'] && $current['status']!=='found' && $csrf && in_array($current['stage'],['archive','extract'],true)): ?>
+<form action="?crawler=1" method="post"><input type="hidden" name="csrf" value="<?=e($csrf)?>"><input type="hidden" name="year" value="<?=$year?>"><input type="hidden" name="place" value="<?=$current['place']?>"><button name="task" value="finish"><?=$current['object']?'Read stored report':'Archive linked PDF'?></button></form>
+<?php endif ?>
+<?php if ($current['agent_note']): ?><p>Agent contribution #<?=$current['agent_note']?> · <?=$current['object']?'Stored':'Awaiting storage'?></p><?php endif ?>
 <?php if ($current['status']==='gap'): ?><div class="c-warning"><b>Missing · <?=pilotStage($current['stage'])?></b><br><?=e($current['reason'])?><br><?=match($current['stage']){'search'=>'PDF and director names unverified.','resolve'=>'Director names unverified until a PDF is linked.',default=>'Director names and board size remain unknown.'}?></div>
 <?php elseif ($current['people']): ?>
 <h3>Attendance table · provisional</h3>
@@ -267,7 +309,10 @@ if ($openYears && $current['status']!=='gap'): ?>
 </tbody></table>
 <p class="c-muted">● Exact name found &nbsp; ○ Name not extracted &nbsp; ? Unknown &nbsp; — Outside top 10</p>
 <p class="c-muted">Scores use pilot PageRank. An unseen name alone cannot establish a departure.</p>
-<p class="c-note">Missing evidence includes exact appointment and departure dates, full-year overlap and cross-company identity. Attendance can include departing directors.</p>
+<details><summary>Fields to review · <?=count(reportGaps($current))?> directors</summary>
+<p>Check exact identity and service dates in the original report. These fields could not be confirmed automatically.</p>
+<?php foreach (reportGaps($current) as $person=>$fields): ?><p><strong><?=e($person)?></strong> · <?=e(implode(', ',$fields))?></p><?php endforeach ?>
+</details>
 <?php else: ?><p class="c-note"><?=pilotStage($current['stage'])?> · <?=e($current['status'])?><?=$current['reason'] ? ' · '.e($current['reason']) : ''?></p><?php endif ?>
 <?php if ($current['checked']): ?><small>Last task <?=gmdate('j M Y H:i',$current['checked'])?> UTC</small><?php endif ?>
 <?php if ($current['digest']): ?><details class="c-history"><summary>Document SHA-256</summary><code><?=e($current['digest'])?></code></details><?php endif ?>
@@ -280,9 +325,9 @@ if ($openYears && $current['status']!=='gap'): ?>
 </aside></div>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
-<p>For private research subject to provider terms. Confirm licensing before commercial or bulk use. One worker processes one request per step and waits at least a second before a transfer. The scheduled command stays on all day. Each Sydney day is a new draw: a different long sleep, different daytime breaks, and a different allowance. Most downloads are in the daytime. A few are at night. Nothing runs during the sleep or the breaks. A 401, 403 or 429 pauses collection for 15 minutes. The 80 MB PDF cap and first 450 pages limit apply. A stored copy is kept in the private Space. The site does not publish a lasting file address.</p>
-<p>Start once here. For unattended operation schedule the crawl command every minute under the hosting account. The command can run all night. The program still sleeps for several hours and takes daytime breaks. The worker respects Pause. Requires PHP pdo_sqlite, DOM and cURL. Reading an attendance table needs Poppler pdftotext here, or the function saved on the Host page. That function downloads the PDF. This server only receives the attendance pages. Interrupted tasks resume on the next step.</p>
-<p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. These scores are independent of the reviewed network. A gap means evidence is missing, never zero directors.</p>
+<p>Schedule <code>php /path/to/loader.php --crawl</code> every minute. The worker waits outside Sydney weekday hours and honours pauses, source cooldowns, a daily 80-request limit and 20 PDF operations. Start or resume once. A source refusal requires operator review before restarting.</p>
+<p>The collector keeps complete reports up to 80 MB in private storage. It checks the reader checksum against the archive before adding provisional observations to the directory. The reader examines up to 450 pages. Review missing dates, identity matches and incomplete attendance tables against the PDF.</p>
+<p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. The directory also indexes stored report observations alongside reviewed sources. A gap means evidence is missing, never zero directors.</p>
 </details>
 <?php if ($db): ?><details class="c-panel c-history"><summary>Collection history · includes past failures</summary>
 <?php foreach ($db->sql('SELECT events.*, jobs.symbol FROM events JOIN jobs USING(year,place) ORDER BY events.rowid DESC LIMIT 300') as $event): ?>
@@ -291,7 +336,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <span><?=e($event['reason'] ?: number_format($event['bytes']).' bytes')?></span></div>
 <?php endforeach ?></details><?php endif ?>
 </main>
-<?php if ($running && $until<=time()): ?>
+<?php if ($running && $until<=time() && !$db->blocked(false)): ?>
 <script nonce="<?=e($nonce)?>">
 (async()=>{
     try {
@@ -312,7 +357,7 @@ if ($openYears && $current['status']!=='gap'): ?>
             current.replaceWith(next);
             if (focus>=0) next.querySelectorAll('a,button,summary')[focus]?.focus({preventScroll:true});
             if (!next.querySelector('button[value=pause]')) return;
-            await new Promise(resolve=>setTimeout(resolve,1200));
+            await new Promise(resolve=>setTimeout(resolve,60000));
         }
     } catch {
         document.getElementById('task').textContent='Progress unavailable. Reload to verify the session and saved status.';

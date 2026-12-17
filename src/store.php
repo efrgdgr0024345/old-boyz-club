@@ -39,7 +39,66 @@ final class ResearchStore {
                 $this->rebuild();
             });
         }
+        if ($evidenceHome!==null) $this->syncReports($evidenceHome);
         $this->directoryEvidence($evidenceHome);
+    }
+
+    // Import only stored, successfully parsed PDFs. The public and operator
+    // catalogues have separate indexes and consume the same source observations.
+    private function syncReports(string $home): void {
+        $path=$home.'/coverage.sqlite';
+        if (!is_file($path) || is_link($path)) return;
+        $pilot=new PDO('sqlite:'.$path,null,null,[PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+        $columns=$pilot->query('PRAGMA table_info(jobs)')->fetchAll(PDO::FETCH_COLUMN,1);
+        if (!in_array('object',$columns,true)) return;
+        $jobs=$pilot->query("SELECT * FROM jobs WHERE place>0 AND status='found' AND object IS NOT NULL
+            AND people IS NOT NULL AND page>0 ORDER BY year,place")->fetchAll();
+        if (!$jobs) return;
+        $this->exec('CREATE TABLE IF NOT EXISTS indexed_reports(digest TEXT PRIMARY KEY, company TEXT, year INTEGER, page INTEGER, imported INTEGER)');
+        $known=array_flip($this->run('SELECT digest FROM indexed_reports')->fetchAll(PDO::FETCH_COLUMN));
+        $new=array_filter($jobs,fn($j)=>!isset($known[$j['digest']]) && preg_match('/^[a-f0-9]{64}$/D',$j['digest']??'')
+            && preg_match('/^[A-Z0-9]{2,6}$/D',$j['symbol']) && $j['object']===ReportStore::objectKey((int)$j['year'],$j['symbol'],$j['digest']));
+        if (!$new) return;
+        $this->transaction(function() use ($new) {
+            $changed=0;
+            foreach ($new as $j) {
+                $year=(int)$j['year'];
+                $ticker=$j['symbol'];
+                $names=json_decode($j['people'],true);
+                if (!is_array($names) || count($names)<5 || count($names)>20 || !filter_var($j['pdf'],FILTER_VALIDATE_URL) || !str_starts_with($j['pdf'],'https://')) continue;
+                if ($this->value('SELECT 1 FROM indexed_reports WHERE digest=?',[$j['digest']])) continue;
+                $company=$this->value("SELECT id FROM entity WHERE kind='company' AND (ticker=? OR id=?) ORDER BY id=? DESC LIMIT 1",[$ticker,$ticker,$ticker]);
+                if (!$company) {
+                    $company=$ticker;
+                    $this->entity('company',$ticker,$j['name']?:$ticker,$ticker,'',false);
+                }
+                $facts=json_decode($j['facts']??'{}',true);
+                foreach ($names as $name) {
+                    if (!is_string($name) || trim($name)==='') continue;
+                    // Only reuse a unique name already observed at this issuer.
+                    $matches=$this->rows("SELECT DISTINCT s.person FROM seat s JOIN entity e ON e.kind='person' AND e.id=s.person
+                        WHERE s.company=? AND e.name=? COLLATE NOCASE LIMIT 2",[$company,$name]);
+                    $person=count($matches)===1?$matches[0]['person']:'report-'.hash('sha256',$ticker."\0".$name);
+                    if (count($matches)!==1) $this->entity('person',$person,$name,'','',false);
+                    if ($this->value('SELECT 1 FROM seat WHERE company=? AND person=? AND last=?',[$company,$person,$year])) continue;
+                    $f=$facts[$name]??[];
+                    $detail=['Attendance table, provisional identity.'];
+                    if (isset($f['held'])) $detail[]='Board meetings attended: '.$f['attended'].'/'.$f['held'].'.';
+                    if (isset($f['departed'])) $detail[]='Departed '.$f['departed'].'.';
+                    foreach (['bio'=>'Biography','qualifications'=>'Qualifications'] as $key=>$label) {
+                        if (isset($f[$key],$f[$key.'_page'])) $detail[]=$label.' (p. '.$f[$key.'_page'].'): '.$f[$key];
+                    }
+                    $date=$f['appointed']??'';
+                    if ((int)substr($date,-4)>$year) $date='';
+                    $changed+=$this->seat(['person_id'=>$person,'company_id'=>$company,'year'=>$year,
+                        'role'=>!empty($f['former'])?'Former director':(!empty($f['chair'])?'Board chair':'Director'),
+                        'appointed'=>$date,'detail'=>implode(' ',$detail),'document'=>$ticker.' annual report '.$year,
+                        'roster_label'=>$year.' attendance table','source'=>explode('#',$j['pdf'])[0].'#page='.$j['page']],false);
+                }
+                $this->run('INSERT INTO indexed_reports VALUES(?,?,?,?,?)',[$j['digest'],$company,$year,$j['page'],time()]);
+            }
+            if ($changed) $this->rebuild();
+        });
     }
 
     /** Read the live evidence ledger, including earlier submissions, without

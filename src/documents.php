@@ -50,7 +50,9 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
     if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Another PDF is being processed. Try again shortly.');
     $file = $home.'/pdf-'.bin2hex(random_bytes(12));
     try {
-        if (savedReport($home,$code)) return "$company · Reused $expected verified profiles without downloading or parsing.";
+        $prior=savedReport($home,$code);
+        $space=ReportStore::load($home);
+        if ($prior && (!$space || !empty($prior['object']))) return "$company · Reused $expected verified profiles without downloading or parsing.";
         $binary = pdfReader();
         $progress(1,$company,'Downloading 2024 report');
         sleep(1);
@@ -58,6 +60,14 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
         $progress(1,$company,number_format(filesize($file)/1000000,1).' MB downloaded');
         $progress(2,'Verify PDF','Checking SHA-256 against the pinned report');
         if (hash_file('sha256',$file)!==$hash) throw new RuntimeException('Report checksum changed. Import stopped.');
+        $object=null;
+        if ($space) {
+            $symbol=strtoupper($code);
+            $object=ReportStore::objectKey(2024,$symbol,$hash);
+            ReportStore::put($space,$object,$file,['year'=>2024,'symbol'=>$symbol,'name'=>$company]);
+        } elseif (is_file($home.'/current.json')) {
+            throw new RuntimeException('Configure private report storage on the Host page first.');
+        }
         if ($binary) {
             $progress(3,'Extract profiles',"Reading PDF pages {$first}–{$last}");
             $rows = profiles($code,$file,$file.'.txt',$binary);
@@ -76,7 +86,7 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
             }
         }
         $progress(5,'Save results',"Saving $expected profiles in private storage");
-        ObcInstaller::jsonFile($home.'/report-'.$code.'.json',compact('rows','hash')+[
+        ObcInstaller::jsonFile($home.'/report-'.$code.'.json',compact('rows','hash','object')+[
             'version'=>REPORT_VERSION,'checked'=>time(),'digest'=>hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR))
         ]);
         return $binary

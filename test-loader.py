@@ -263,7 +263,7 @@ with tempfile.TemporaryDirectory() as tmp:
             return json.loads(rpc('tools/call',submit,bearer)['result']['content'][0]['text'])
         note = file_note()
         assert note['published'] and file_note()['id']==note['id']
-        assert 'WBC' not in rpc('tools/call',dict(name='list_missing'),bearer)['result']['content'][0]['text']
+        assert 'WBC' in rpc('tools/call',dict(name='list_missing'),bearer)['result']['content'][0]['text']
         assert 'Board attendance &lt;sample&gt;' in request('?companies=WBC')
         export=json.loads(request('?crawler=1&export=1'))
         work=next(j for j in export['jobs'] if j['symbol']=='WBC')
@@ -331,6 +331,15 @@ with tempfile.TemporaryDirectory() as tmp:
         db.close()
         changed=request('?companies=WBC')
         assert 'Withdraw this entry' not in changed and 'Checked' in changed and 'Board attendance &lt;sample&gt;' in changed
+        doc = dict(name='submit_document', arguments=dict(year=2025,symbol='WBC',pdf='https://example.org/annual-report-2025.pdf'))
+        assert rpc('tools/call',doc,bearer)['result']['isError']
+        doc['arguments']['pdf']='https://www.westpac.com.au/content/dam/public/wbc/documents/pdf/aw/ic/wbc-annual-report-2025.pdf'
+        queued=json.loads(rpc('tools/call',doc,bearer)['result']['content'][0]['text'])
+        assert queued['status']=='queued' and not queued['stored']
+        assert 'WBC' not in rpc('tools/call',dict(name='list_missing'),bearer)['result']['content'][0]['text']
+        export=json.loads(request('?crawler=1&export=1'))
+        work=next(j for j in export['jobs'] if j['symbol']=='WBC')
+        assert work['stage']=='archive' and work['agent_note']==queued['id']
         print('PASS immediate public evidence, privacy, search, export, review and withdrawal')
         print('PASS PIN, installation, corrupt loader rejection, self-update, current release and re-login')
     finally:

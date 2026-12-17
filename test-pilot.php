@@ -18,32 +18,34 @@ try {
 } catch (RuntimeException $ex) { expectPilot(str_contains($ex->getMessage(),'date')); }
 $report='<a href="displayAnnouncement.do?display=pdf&amp;idsId=123">2023 Annual Report</a>';
 expectPilot(str_contains(PilotSource::report('(RIO) 01/01/2024 '.$report,'RIO',2023)['listing'],'123'));
-$today=PilotPace::plan('2026-06-15');
-$yesterday=PilotPace::plan('2026-06-14');
-expectPilot($today!==$yesterday && PilotPace::plan('2026-06-15')===$today);
-expectPilot($today['sleep_start']>=22*60+30 && $today['sleep_start']<24*60 && $today['sleep_minutes']>=270 && $today['sleep_minutes']<=390);
-expectPilot($today['day_pdfs']>=16 && $today['day_pdfs']<=20 && $today['night_pdfs']>=2 && $today['night_pdfs']<=5);
-expectPilot(str_starts_with((string)PilotPace::decision($today['sleep_start']+10,$today,$yesterday,0,100,0,0,0,0,true),'Asleep until '));
-expectPilot(str_starts_with((string)PilotPace::decision(10,$today,$yesterday,0,100,0,0,0,0,false),'Asleep until '));
-expectPilot(str_starts_with((string)PilotPace::decision($today['break1']+5,$today,$yesterday,0,100,0,0,0,0,false),'Day break until '));
-expectPilot(PilotPace::decision(9*60,$today,$yesterday,200,100,0,0,0,0,false)==='Waiting a few minutes.');
-expectPilot(PilotPace::decision(9*60,$today,$yesterday,0,100,80,0,0,0,false)==='Daily ASX request limit reached.');
-expectPilot(PilotPace::decision(22*60,$today,$yesterday,0,100,0,0,$today['night_pdfs'],0,false)==='Night downloads are done until morning.');
-expectPilot(PilotPace::decision(9*60,$today,$yesterday,0,100,0,$today['day_pdfs'],0,0,true)==='Daytime PDF limit reached.');
-expectPilot(PilotPace::decision(9*60,$today,$yesterday,0,100,0,$today['day_pdfs'],0,0,false)===null);
+$at=new DateTimeImmutable('2026-06-15 09:00',new DateTimeZone('Australia/Sydney'));
+expectPilot(PilotPace::decision($at,0,0,0,true)===null);
+foreach (['-1 minute','+8 hours','-1 day'] as $offset) expectPilot(str_starts_with(PilotPace::decision($at->modify($offset),0,0,0,true),'Outside'));
+expectPilot(PilotPace::decision($at,$at->getTimestamp()+5,0,0,true)!==null);
+expectPilot(PilotPace::decision($at,0,80,0,false)!==null);
+expectPilot(PilotPace::decision($at,0,0,20,true)==='Daytime PDF limit reached.');
+expectPilot(PilotPace::decision($at,0,0,20,false)===null);
+expectPilot(count(PilotSource::ranking(holdings('20171229')."-,Residual,Sector,Equity,0.06,0.00,,,,,ASX - All Markets\n",2017))===10);
+try {
+    PilotSource::ranking(holdings('20171229')."-,Unknown,Sector,Equity,1000,3.00,,,,,ASX - All Markets\n",2017);
+    expectPilot(false);
+} catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'top ten')); }
 $table="Board of directors meetings held\nJane Brown 12 12\nAlan Smith 10 12\nJim White 11 12\nLucy Black 10 10\nAndrew Mills 6/6\nRisk Committee 10 10";
 $result=PilotSource::attendance(['',$table]);
 expectPilot($result['page']===2 && count(json_decode($result['people']))===5);
 expectPilot(PilotSource::stripFootnotes(['One Testd','Two King','Three Namee','Four Examplef','Five Testg','Six Testh','Seven Testh'])
     ===['One Test','Two King','Three Name','Four Example','Five Test','Six Test','Seven Test']);
 expectPilot(!PilotSource::attendance(['Board of directors meetings held']));
+$profiles=PilotSource::attendance([$table,"Jane Brown\nQualifications: BCom\nBiography: Chair since 2020.\nOther Name\nQualifications: PhD"],[3,8]);
+$jane=json_decode($profiles['facts'],true)['Jane Brown'];
+expectPilot($jane['qualifications']==='BCom' && $jane['bio_page']===8);
 $home=sys_get_temp_dir().'/pilot-'.bin2hex(random_bytes(8));
 mkdir($home,0700);
 try {
     $requests=[];
     $pilot=new Pilot($home,function($url,$file) use (&$requests) {
         $requests[]=$url;
-        if (count($requests)===count(PilotSource::DATES)+1) throw new RuntimeException('Source returned HTTP 429',429);
+        if (count($requests)===2) throw new RuntimeException('Source returned HTTP 429',429);
         file_put_contents($file,str_starts_with($url,PilotSource::FUND) ? holdings(substr($url,-8)) : 'No results');
     });
     $pilot->command('start');
@@ -52,11 +54,12 @@ try {
     $pilot->command('step');
     expectPilot(count($requests)===1 && $pilot->jobs()[1]['symbol']==='A259');
     $pilot->command('start');
-    for ($i=0;$i<count(PilotSource::DATES);$i++) $pilot->command('step');
+    $pilot->scheduled();
+    expectPilot($pilot->sql('SELECT last_cron FROM worker')->fetchColumn()>0);
     $pilot->command('retry');
     $years=count(PilotSource::DATES);
     $queued=$years*11;
-    expectPilot($pilot->state()==='paused' && count($pilot->jobs())===$queued);
+    expectPilot($pilot->state()==='paused' && count($pilot->jobs())===$years+10);
     $pilot->sql('UPDATE run SET pause_until=0');
     $pilot->command('start');
     for ($i=0;$i<$queued+2;$i++) $pilot->command('step');
@@ -64,7 +67,7 @@ try {
     expectPilot($pilot->sql("SELECT COUNT(*) FROM jobs WHERE status='gap'")->fetchColumn()===$years*10);
     $pilot->command('retry');
     $pilot->command('step');
-    expectPilot($requests[$queued]===$requests[$years] && $pilot->sql('SELECT COUNT(*) FROM events')->fetchColumn()===$queued+1);
+    expectPilot($requests[$queued]===$requests[1] && $pilot->sql('SELECT COUNT(*) FROM events')->fetchColumn()===$queued+1);
     expectPilot(!glob($home.'/pilot-*'));
     $pilot->sql("UPDATE jobs SET status='found',stage='extract',pdf=?,people=?,page=2,digest=? WHERE year=2025 AND place=1",
         ['https://announcements.asx.com.au/asxpdf/20250101/pdf/report.pdf',$result['people'],str_repeat('a',64)]);
@@ -120,12 +123,31 @@ try {
             expectPilot(str_contains($ex->getMessage(),'not in the expected form'));
         }
         $stored='';
-        $pilot3=new Pilot($storeHome,function ($url,$file) { file_put_contents($file,"%PDF-1.4\n"); },null,function ($config,$object) use (&$stored) { $stored=$object; });
+        $pilot3=new Pilot($storeHome,function ($url,$file) { file_put_contents($file,"%PDF-1.4\n%%EOF\n"); },null,function ($config,$object) use (&$stored) { $stored=$object; });
         $pilot3->sql("UPDATE run SET state='running'");
         $pilot3->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status,pdf) VALUES(2025,1,'CBA','Bank',1,'extract','found',?)",[$pdf]);
         $pilot3->command('step');
         $kept=$pilot3->sql('SELECT * FROM jobs WHERE place=1')->fetch();
         expectPilot($kept['status']==='found' && $kept['object']===$stored && str_starts_with($stored,'asx/2025/CBA/'));
+        // The reader must confirm the stored file before the catalogue can use its names.
+        $pilot3->sql("UPDATE jobs SET status='pending' WHERE place=1");
+        $reader=function($id,$url,$storedUrl) use ($table,$kept) {
+            expectPilot(str_contains($storedUrl,'digitaloceanspaces.com'));
+            return ['state'=>'ready','bytes'=>100,'sha256'=>$kept['digest'],'pages'=>[['n'=>20,'text'=>$table]]];
+        };
+        $process=new Pilot($storeHome,fn()=>throw new RuntimeException('unexpected source fetch'),$reader);
+        $process->command('step');
+        expectPilot($process->sql('SELECT status FROM jobs WHERE place=1')->fetchColumn()==='found');
+        for ($pass=0;$pass<2;$pass++) {
+            $catalogue=new ResearchStore($storeHome,[],[],$storeHome);
+            expectPilot((int)$catalogue->value('SELECT count(*) FROM seat')===5);
+            expectPilot((int)$catalogue->value('SELECT count(*) FROM baseline')===5);
+            unset($catalogue);
+        }
+        $process->sql("UPDATE jobs SET status='pending',digest=? WHERE place=1",[str_repeat('f',64)]);
+        $process->command('step');
+        expectPilot(str_contains($process->sql('SELECT reason FROM jobs WHERE place=1')->fetchColumn(),'checksum'));
+        unset($process);
         $link=ReportStore::url(ReportStore::load($storeHome),$kept['object']);
         expectPilot(str_contains($link,'X-Amz-Expires=60') && str_contains($link,'sjhd8w82.syd1.digitaloceanspaces.com') && !str_contains($link,$secret));
         expectPilot(ReportStore::allow($storeHome));
@@ -185,9 +207,9 @@ try {
             $signupText=(string)($signup[1]['result']['content'][0]['text'] ?? '');
             expectPilot($signup[0]===200 && ($signup[1]['result']['isError'] ?? true)===false && preg_match('/"token":"([a-f0-9]{64})"/',$signupText,$found)===1);
             $third=AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'list_missing','arguments'=>(object)[]]]),'Bearer '.$found[1]);
-            // The checked CBA evidence is already published. Only WBC still needs work.
+            // Notes alone do not supply an archived PDF.
             $missing=json_decode($third[1]['result']['content'][0]['text'],true,512,JSON_THROW_ON_ERROR);
-            expectPilot(array_column($missing,'symbol')===['WBC']);
+            expectPilot(array_column($missing,'symbol')===['CBA','WBC']);
             $call('insert_for_review',['year'=>2025,'symbol'=>'CBA','note'=>'Another note']);
             $call('insert_for_review',['year'=>2025,'symbol'=>'CBA','note'=>'A third note']);
             $db=AgentGate::open($agentHome);

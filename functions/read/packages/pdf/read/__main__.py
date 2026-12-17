@@ -8,6 +8,11 @@ import urllib.request
 from hmac import compare_digest
 
 PDF = re.compile(r"^https://announcements\.asx\.com\.au/asxpdf/[0-9]{8}/pdf/[a-z0-9]+\.pdf$")
+STORED = re.compile(
+    r"https://[a-z0-9-]+\.[a-z0-9]+\.digitaloceanspaces\.com/"
+    r"asx/[0-9]{4}/[A-Z0-9]{2,6}/([a-f0-9]{64})\.pdf\?X-Amz-Algorithm=AWS4-HMAC-SHA256&"
+    r"[a-zA-Z0-9%&=._-]+&X-Amz-Signature=[a-f0-9]{64}"
+)
 BOARD = re.compile(r"\bboard\b", re.I)
 DIRECTOR = re.compile(r"director", re.I)
 ATTEND = re.compile(r"attend|meetings of|meetings held|directors.{0,3} meetings", re.I)
@@ -44,11 +49,16 @@ def read(args):
     given = args.get("secret", "")
     if not secret or not isinstance(given, str) or not compare_digest(given, secret):
         raise Refuse("The reader secret did not match.")
-    url = args.get("url", "")
-    if not isinstance(url, str) or PDF.fullmatch(url) is None:
+    url = args.get("stored_url") or args.get("url", "")
+    if not isinstance(url, str):
+        raise Refuse("Unapproved source")
+    stored = STORED.fullmatch(url)
+    if not stored and PDF.fullmatch(url) is None:
         raise Refuse("Unapproved source")
     binary = bundled_binary()
     data = download(url)
+    if stored and hashlib.sha256(data).hexdigest() != stored.group(1):
+        raise Refuse("Stored report checksum mismatch")
     if data[:5] != b"%PDF-":
         raise Refuse("Document is not a PDF")
     with tempfile.TemporaryDirectory() as tmp:
@@ -62,6 +72,7 @@ def read(args):
         with open(txt, "r", errors="replace") as handle:
             text = handle.read()
     pages = []
+    profiles = []
     used = 0
     truncated = False
     for number, page in enumerate(text.split("\f"), start=1):
@@ -70,9 +81,18 @@ def read(args):
         if page.strip() == "":
             continue
         if BOARD.search(page) is None or DIRECTOR.search(page) is None or ATTEND.search(page) is None:
+            if re.search(r"qualifications:|biography:", page, re.I):
+                profiles.append((number, page))
             continue
         size = len(page.encode())
-        if used + size > 900_000:
+        if len(pages) >= 80 or used + size > 900_000:
+            truncated = True
+            break
+        pages.append({"n": number, "text": page})
+        used += size
+    for number, page in profiles:
+        size = len(page.encode())
+        if len(pages) >= 80 or used + size > 900_000:
             truncated = True
             break
         pages.append({"n": number, "text": page})
