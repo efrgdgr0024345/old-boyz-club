@@ -6,6 +6,12 @@
 
 Use [the catalogue and import guide](RESEARCH.md) to add people, companies, dated board memberships and other evidence-backed relationships. The research graph can grow independently of the seven-company release sample and the IOZ collection pilot. Use the CLI for private imports. Never put an import file or database in `public/`.
 
+## Agent access
+
+Open **Workspace → Agents** and select **Start** to allow MCP connections. Copy the URL into the agent’s MCP client. Setup instructions and registration are available through the connection. **Stop** blocks new signups and subsequent calls while retaining credentials and review history. These controls require the workspace PIN and are independent of the collection pilot.
+
+The PIN-protected Agents page shows all-time counts by agent number. Tool calls include registration and work requests, including unsuccessful submissions. Only filed notes count towards the review totals. Signed-in operators can follow **Review waiting notes** to inspect evidence, check a note or discard it. Checking a note leaves the collection unchanged.
+
 ## Automatic collection pilot
 
 After installing or updating via `loader.php`, sign in and open **Crawler → Start collection**. No company selection or API key is needed. The pilot ranks ASX equities by the value of holdings in BlackRock’s IOZ fund on the last trading day of each configured year from 2010 through 2025. These are ten holdings per year, a proxy for size that can differ from the full market-cap ranking. Confirm your rights to use the sources before collection.
@@ -58,7 +64,7 @@ Open **2024 archive** to search 29 historical leadership profiles from the 2024 
 
 ## Install Financial Ties
 
-After installation, the landing page opens the public directory without a PIN. Visitors can browse the release snapshot, search, compare companies, and explore the network. Private imports, reviews and collection controls are available only after unlocking **Workspace**. All Workspace tabs and application updates require the PIN. The MCP endpoint still requires its separate agent credentials.
+After installation, the landing page opens the public directory without a PIN. Visitors can browse the release snapshot, search, compare companies, and explore the network. Private imports, reviews and collection controls are available only after unlocking **Workspace**. All Workspace tabs and application updates require the PIN. MCP setup is available directly at the endpoint while access is running. Work requests require separate agent credentials.
 
 Upload **only loader.php** to a dedicated writable HTTPS directory. Restrict access during setup because the first visitor can claim the PIN. Use PHP 8.2–8.5 with curl, zip, mbstring, session, tokenizer, sodium and PDO SQLite (SQLite 3.33 or later). Allow outbound HTTPS to api.github.com and codeload.github.com, private temporary storage and a writable account directory outside the web root. For private repositories set OBC_GITHUB_TOKEN on the server with read access to contents and checks.
 

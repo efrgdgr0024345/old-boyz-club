@@ -539,6 +539,8 @@ final class ObcPin
 
     public static function gate(string $entry, string $marker, bool $secure, bool $allowGuest = false): ?array
     {
+        $pinTarget = ($_GET['agents'] ?? '') === '1' ? $entry . '?agents=1'
+            : $entry . (isset($_GET['crawler']) ? '?crawler=1' : '');
         $pinApi = ($_GET['pin_api'] ?? '') === '1';
         session_name('obc_pin');
         ini_set('session.use_strict_mode', '1');
@@ -647,7 +649,7 @@ final class ObcPin
                             self::json(['signed_in' => true]);
                             return null;
                         }
-                        header('Location: ' . $entry . (isset($_GET['crawler']) ? '?crawler=1' : ''), true, 303);
+                        header('Location: ' . $pinTarget, true, 303);
                         return null;
                     } else {
                         $state['failures']++;
@@ -711,7 +713,7 @@ final class ObcPin
         } else {
             echo '<p class="lead-copy">' . ($setup ? 'Choose a PIN for your workspace. Use it to manage collections and updates.' : 'Enter your PIN to unlock Workspace.') . '</p>';
             if ($error !== '') { echo '<div class="alert alert-danger" role="alert">' . $escape($error) . '</div>'; }
-            echo '<form method="post" action="' . $escape($entry . (isset($_GET['crawler']) ? '?crawler=1' : '')) . '"><input type="hidden" name="pin_action" value="' . ($setup ? 'setup' : 'login') . '"><input type="hidden" name="pin_csrf" value="' . $escape($_SESSION['pin_csrf']) . '"><div class="form-field"><label class="form-label" for="pin-code">PIN</label><input class="form-control pin-input" id="pin-code" type="password" inputmode="numeric" name="pin" pattern="[0-9]{6,12}" minlength="6" maxlength="12" autocomplete="' . ($setup ? 'new-password' : 'current-password') . '" required autofocus></div>';
+            echo '<form method="post" action="' . $escape($pinTarget) . '"><input type="hidden" name="pin_action" value="' . ($setup ? 'setup' : 'login') . '"><input type="hidden" name="pin_csrf" value="' . $escape($_SESSION['pin_csrf']) . '"><div class="form-field"><label class="form-label" for="pin-code">PIN</label><input class="form-control pin-input" id="pin-code" type="password" inputmode="numeric" name="pin" pattern="[0-9]{6,12}" minlength="6" maxlength="12" autocomplete="' . ($setup ? 'new-password' : 'current-password') . '" required autofocus></div>';
             if ($setup) {
                 echo '<div class="form-field"><label class="form-label" for="pin-confirm">Confirm PIN</label><input class="form-control pin-input" id="pin-confirm" type="password" inputmode="numeric" name="pin_confirm" pattern="[0-9]{6,12}" minlength="6" maxlength="12" autocomplete="new-password" required><div class="form-hint">Choose 6–12 digits. Your server stores a hash, not the PIN.</div></div>';
             }
@@ -1495,6 +1497,8 @@ try {
     }
     $pinMarker = __DIR__ . '/.obc-pin.php';
     $mcpRequest = ($_GET['mcp'] ?? '') === '1';
+    // The agent connection has its own authentication. Confine it to that route.
+    if ($mcpRequest) $_GET = ['mcp' => '1'];
     $public = is_file($location) && ObcPin::publicRequest();
     if ($mcpRequest && !file_exists($location)) {
         http_response_code(404);
@@ -1506,7 +1510,7 @@ try {
         http_response_code(405);
         header('Allow: POST');
         header('Content-Type: application/json; charset=utf-8');
-        echo '{"error":"POST the MCP request"}';
+        echo '{"error":"POST a JSON-RPC initialize request to this MCP endpoint."}';
         return;
     }
     if (!$mcpRequest) {

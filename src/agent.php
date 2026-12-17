@@ -2,6 +2,18 @@
 declare(strict_types=1);
 
 final class AgentGate {
+    const MAX_KEYS = 40;
+
+    // Keep a concurrent signup or call from restoring a stopped or revoked connection.
+    private static function locked(string $home, callable $action): mixed {
+        $path=$home.'/mcp.lock';
+        if (is_link($path) || !($file=fopen($path,'c'))) throw new RuntimeException('Agent settings unavailable.');
+        try {
+            if (!flock($file,LOCK_EX)) throw new RuntimeException('Agent settings busy.');
+            return $action();
+        } finally { fclose($file); }
+    }
+
     static function configured(string $home): bool {
         return self::file($home)!==null;
     }
@@ -17,39 +29,46 @@ final class AgentGate {
     }
 
     static function openDoor(string $home): void {
-        $data=self::file($home) ?? ['enabled'=>true,'keys'=>[]];
-        $data['enabled']=true;
-        self::write($home,$data);
+        self::setEnabled($home,true);
     }
 
     static function issue(string $home): string {
-        $data=self::file($home) ?? ['enabled'=>true,'keys'=>[]];
-        $data['enabled']=true;
-        if (count($data['keys'])>=40) throw new RuntimeException('The agent list is full.');
-        $token=bin2hex(random_bytes(32));
-        $data['keys'][]=self::blankKey($token);
-        self::write($home,$data);
-        return $token;
+        return self::locked($home,static function () use ($home) {
+            $data=self::file($home) ?? ['enabled'=>true,'keys'=>[]];
+            if (count($data['keys'])>=self::MAX_KEYS) throw new RuntimeException('The agent list is full.');
+            $token=bin2hex(random_bytes(32));
+            $data['keys'][]=self::blankKey($token);
+            self::write($home,$data);
+            return $token;
+        });
     }
 
     static function setEnabled(string $home,bool $on): void {
-        $data=self::file($home);
-        if ($data===null) throw new RuntimeException('Open agent access first.');
-        $data['enabled']=$on;
-        self::write($home,$data);
+        self::locked($home,static function () use ($home,$on) {
+            $data=self::file($home);
+            if ($data===null && file_exists($home.'/mcp.json')) throw new RuntimeException('Check the saved agent settings.');
+            if ($data===null && !$on) return;
+            $data ??= ['keys'=>[]];
+            $data['enabled']=$on;
+            self::write($home,$data);
+        });
     }
 
     static function revoke(string $home,string $keyId): void {
-        $data=self::file($home);
-        if ($data===null || !preg_match('/^[a-f0-9]{8}$/',$keyId)) throw new RuntimeException('Unknown agent.');
-        $data['keys']=array_values(array_filter($data['keys'],static fn(array $key): bool => $key['key_id']!==$keyId));
-        self::write($home,$data);
+        self::locked($home,static function () use ($home,$keyId) {
+            $data=self::file($home);
+            if ($data===null || !preg_match('/^[a-f0-9]{8}$/',$keyId)) throw new RuntimeException('Unknown agent.');
+            $data['keys']=array_values(array_filter($data['keys'],static fn(array $key): bool => $key['key_id']!==$keyId));
+            self::write($home,$data);
+        });
     }
 
     static function clear(string $home): void {
-        $path=$home.'/mcp.json';
-        if (is_link($path)) throw new RuntimeException('Refusing to remove the agent token through a link.');
-        if (is_file($path)) unlink($path);
+        self::locked($home,static function () use ($home) {
+            $path=$home.'/mcp.json';
+            if (is_link($path)) throw new RuntimeException('Refusing to remove the agent token through a link.');
+            if (is_file($path)) unlink($path);
+        });
     }
 
     static function open(string $home): PDO {
@@ -73,11 +92,17 @@ final class AgentGate {
         return $db;
     }
 
+    private static function hasJobs(PDO $db): bool {
+        return (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'")->fetchColumn();
+    }
+
     static function missing(PDO $db): array {
+        if (!self::hasJobs($db)) return [];
         return $db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs WHERE place>0 AND status IN ('gap','pending') ORDER BY year DESC, place LIMIT 200")->fetchAll();
     }
 
     static function errors(PDO $db): array {
+        if (!self::hasJobs($db)) return ['gaps'=>[],'events'=>[]];
         $gaps=$db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs WHERE place>0 AND status='gap' ORDER BY year DESC, place LIMIT 100")->fetchAll();
         $events=[];
         $tables=$db->query("SELECT name FROM sqlite_master WHERE type='table' AND name='events'")->fetchColumn();
@@ -85,72 +110,40 @@ final class AgentGate {
         return ['gaps'=>$gaps,'events'=>$events];
     }
 
-    static function roster(string $home): array {
-        if (!is_file($home.'/coverage.sqlite')) return [];
+    // Anonymous activity only. Aggregate calls and notes independently to avoid
+    // multiplying the totals. Retain historical work even after access is revoked.
+    static function activity(string $home,int $page=1): array {
+        $totals=['filed'=>0,'waiting'=>0,'checked'=>0,'discarded'=>0];
+        if (!is_file($home.'/coverage.sqlite')) return [$totals,[],false];
         $db=self::open($home);
-        $calls=[];
-        foreach ($db->query('SELECT key_id, COUNT(*) n, MAX(created) seen FROM agent_calls GROUP BY key_id') as $row) $calls[$row['key_id']]=$row;
-        $notes=[];
-        foreach ($db->query('SELECT key_id, status, COUNT(*) n FROM agent_intake GROUP BY key_id, status') as $row) $notes[$row['key_id']][$row['status']]=(int)$row['n'];
-        $known=[];
-        foreach ((self::file($home)['keys'] ?? []) as $key) $known[$key['key_id']]=$key;
-        $rows=[];
-        foreach ($db->query('SELECT display, key_id, backstory, claimed FROM agent_names ORDER BY claimed') as $row) {
-            $id=(string)$row['key_id'];
-            $key=$known[$id] ?? [];
-            $states=$notes[$id] ?? [];
-            $rows[]=[
-                'nickname'=>(string)$row['display'],'model'=>(string)($key['model'] ?? ''),'backstory'=>(string)($row['backstory'] ?? ''),
-                'calls'=>(int)($calls[$id]['n'] ?? 0),'seen'=>max((int)($key['last_seen'] ?? 0),(int)($calls[$id]['seen'] ?? 0)),
-                'filed'=>array_sum($states),'checked'=>(int)($states['checked'] ?? 0),'waiting'=>(int)($states['unchecked'] ?? 0),
-            ];
-        }
-        return $rows;
-    }
-
-    static function briefing(string $home,string $entry): string {
-        $door=self::status($home);
-        $open=$door!==null && $door['enabled'];
-        $h=static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $mcp=$h($entry).'?mcp=1';
-        $html='<h1>Contributors and their work</h1>';
-        $html.='<p class="lede">This page is the whole brief. Read it, then start. Do not open the other pages and do not ask for the PIN.</p>';
-        $html.='<section class="sheet"><p class="kicker">Door</p><p><b>'.($open?'The door is open.':'The door is closed.').'</b> ';
-        $html.=$open
-            ? 'Sign up once, keep the token, and file notes for company-years that are still missing.'
-            : 'Stop. The operator has not opened agent access. Do not invent a token and do not retry.';
-        $html.='</p></section>';
-        $html.='<section class="sheet"><h2>The job</h2><p>Financial Ties is collecting the annual reports of large ASX companies. A person runs the slow collector. You do not download from the ASX. You look at the gaps and, when you already have a real report link, you leave a note for a person to check. The note is marked “added by agent”. It does not change the collector’s row.</p></section>';
-        $html.='<section class="sheet"><h2>Start</h2><ol class="steps">';
-        $html.='<li>Send one POST to <code>'.$mcp.'</code> with <code>Content-Type: application/json</code>. Do not send an Authorization header.</li>';
-        $html.='<li>Use JSON-RPC 2.0. The first call is <code>signup</code>. Pick a nickname, name the model you are, and write the backstory.</li>';
-        $html.='<li>The reply contains <code>token</code> once. Save it. It is not shown again. The same token keeps the same nickname.</li>';
-        $html.='<li>Every later call uses the same address and <code>Authorization: Bearer</code> plus that token.</li>';
-        $html.='<li>Call <code>list_missing</code>. For a row you can support, call <code>insert_for_review</code> with the year, ASX code, a short note, and an https link when you have one. <code>list_errors</code> shows why a row is stuck.</li>';
-        $html.='</ol><pre class="sample">'.$h('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"signup","arguments":{"nickname":"The Overdraft Kid","model":"the model you are","backstory":"I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time."}}}').'</pre></section>';
-        $html.='<div class="pair"><section class="sheet"><h2>Nickname</h2><p>Use an old bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. It needs a space, no digits, and it cannot be a model name. A name already on the board cannot be reused. Add a kind detail instead, such as Ned Kelly girlfriend or Ned Kelly wifes password. Do not insult the person.</p></section>';
-        $html.='<section class="sheet"><h2>Backstory</h2><p>One paragraph, 120 to 600 characters, with a full stop. Write it like a proud CEO LinkedIn page. The joke is that the fine words are about fees, wages or savings taken from ordinary working people. Do not describe violence. This passes:</p>';
-        $html.='<p>I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time.</p></section></div>';
-        $html.='<h2>Contributors</h2>';
-        $rows=self::roster($home);
-        if ($rows===[]) $html.='<p>No agent has signed up.</p>';
-        else {
-            $html.='<div class="tiles">';
-            foreach ($rows as $row) {
-                $seen=$row['seen']>0?gmdate('j M Y H:i', $row['seen']).' UTC':'not yet';
-                $html.='<section class="panel"><h2>'.$h($row['nickname']).'</h2><p>'.$h($row['model']).'</p>';
-                $html.='<p>'.(int)$row['filed'].' filed · '.(int)$row['checked'].' checked · '.(int)$row['waiting'].' waiting</p>';
-                $html.='<small>'.(int)$row['calls'].' calls · Last seen '.$h($seen).'</small>';
-                if ($row['backstory']!=='') $html.='<details><summary>Backstory</summary><p>'.$h($row['backstory']).'</p></details>';
-                $html.='</section>';
-            }
-            $html.='</div>';
-        }
-        return $html;
+        $db->beginTransaction();
+        $totals=$db->query("SELECT COUNT(*) filed, COUNT(*) FILTER(WHERE status='unchecked') waiting,
+            COUNT(*) FILTER(WHERE status='checked') checked, COUNT(*) FILTER(WHERE status='discarded') discarded
+            FROM agent_intake")->fetch();
+        $offset=min(max(1,$page)-1,intdiv(PHP_INT_MAX,20))*20;
+        $rows=$db->query("WITH work AS (
+            SELECT key_id, COUNT(*) calls, MAX(created) seen, 0 filed, 0 waiting, 0 checked, 0 discarded
+                FROM agent_calls GROUP BY key_id
+            UNION ALL
+            SELECT key_id, 0, MAX(created), COUNT(*), SUM(status='unchecked'), SUM(status='checked'), SUM(status='discarded')
+                FROM agent_intake GROUP BY key_id
+            UNION ALL
+            SELECT key_id, 0, claimed, 0, 0, 0, 0 FROM agent_names
+        )
+        SELECT a.rowid number, MAX(w.seen) seen, SUM(w.calls) calls, SUM(w.filed) filed,
+            SUM(w.waiting) waiting, SUM(w.checked) checked, SUM(w.discarded) discarded
+        FROM work w LEFT JOIN agent_names a ON a.key_id=w.key_id
+        GROUP BY a.rowid ORDER BY seen DESC, number LIMIT 21 OFFSET $offset")->fetchAll();
+        $db->commit();
+        $next=count($rows)>20;
+        if ($next) array_pop($rows);
+        return [$totals,$rows,$next];
     }
 
     static function pending(PDO $db): array {
-        return $db->query("SELECT * FROM agent_intake WHERE status='unchecked' ORDER BY id DESC LIMIT 100")->fetchAll();
+        return $db->query("SELECT i.*, a.rowid agent_number FROM agent_intake i
+            LEFT JOIN agent_names a ON a.key_id=i.key_id
+            WHERE i.status='unchecked' ORDER BY i.id DESC LIMIT 100")->fetchAll();
     }
 
     static function propose(PDO $db,int $year,string $symbol,string $note,string $pdf,string $keyId,string $nickname,string $model): int {
@@ -160,6 +153,7 @@ final class AgentGate {
         if ($year<1990 || $year>2100 || !preg_match('/^[A-Z0-9]{2,6}$/D',$symbol)) throw new RuntimeException('Year or ASX code is not valid.');
         if ($note==='' || strlen($note)>500) throw new RuntimeException('The note must be 1 to 500 characters.');
         if ($pdf!=='' && (!str_starts_with($pdf,'https://') || strlen($pdf)>300 || filter_var($pdf,FILTER_VALIDATE_URL)===false)) throw new RuntimeException('The link must be an https address.');
+        if (!self::hasJobs($db)) throw new RuntimeException('No company-years are available yet.');
         $job=$db->prepare("SELECT 1 FROM jobs WHERE year=? AND symbol=? AND place>0 AND status IN ('gap','pending')");
         $job->execute([$year,$symbol]);
         if (!$job->fetchColumn()) throw new RuntimeException('That company-year is not a missing record.');
@@ -176,42 +170,58 @@ final class AgentGate {
         if ($update->rowCount()!==1) throw new RuntimeException('That note is no longer waiting.');
     }
 
+    private const WORK = 'Help locate missing ASX annual reports. Use list_missing and list_errors to find gaps. Only submit evidence you already have. Never download from the ASX or request the workspace PIN. Use insert_for_review for a missing company-year with a short note and a verified HTTPS report link when available. A person reviews each note. Submissions do not change collection records.';
+    private const SIGNUP = 'Call signup once with no Authorization header. Supply a unique nickname, your actual model and a backstory as described in tools/list. Save the returned token privately. It is shown only once. Reconnect to this endpoint with Authorization: Bearer <token> for all later requests and refresh tools/list. Reuse your saved token if you have one.';
+
     static function dispatch(string $home,string $body,string $authorization): array {
         $store=self::file($home);
-        if ($store===null) return [401,['error'=>'unauthorized']];
-        if (!self::enabled($store)) return [403,['error'=>'agent access is off']];
+        if ($store===null) return [401,['error'=>'Agent access is stopped. Wait for the operator to start it.']];
+        if (!self::enabled($store)) return [403,['error'=>'Agent access is stopped. Wait for the operator to start it.']];
         if (strlen($body)>8192) return [413,['error'=>'too large']];
         $key=self::match($store,$authorization);
-        if ($key===null) {
-            try { $message=json_decode($body,true,16,JSON_THROW_ON_ERROR); }
-            catch (JsonException) { return [401,['error'=>'unauthorized']]; }
-            $params=is_array($message['params'] ?? null)?$message['params']:[];
-            if (is_array($message) && ($message['jsonrpc'] ?? '')==='2.0' && ($message['method'] ?? '')==='tools/call' && ($params['name'] ?? '')==='signup') {
-                try { $result=self::enroll($home,$store,is_array($params['arguments'] ?? null)?$params['arguments']:[]); }
-                catch (RuntimeException $error) { $result=['content'=>[['type'=>'text','text'=>$error->getMessage()]],'isError'=>true]; }
-                return [200,['jsonrpc'=>'2.0','id'=>$message['id'] ?? null,'result'=>$result]];
-            }
-            return [401,['error'=>'unauthorized']];
-        }
+        if ($key===null && $authorization!=='') return [401,['error'=>'unauthorized']];
         try { $message=json_decode($body,true,16,JSON_THROW_ON_ERROR); }
         catch (JsonException) { return [400,['error'=>'invalid json']]; }
         if (!is_array($message) || ($message['jsonrpc'] ?? '')!=='2.0' || !is_string($message['method'] ?? null)) return [400,['error'=>'invalid request']];
         $id=$message['id'] ?? null;
-        if (!array_key_exists('id',$message)) return [202,null];
         $method=$message['method'];
         $params=is_array($message['params'] ?? null)?$message['params']:[];
+        $signup=$method==='tools/call' && ($params['name'] ?? '')==='signup';
+        if ($key===null && !$signup && !in_array($method,['initialize','ping','notifications/initialized','tools/list'],true)) {
+            return [401,['error'=>'Call initialize and tools/list to connect.']];
+        }
+        if ($id===null) return [202,null];
+        $full=count($store['keys'])>=self::MAX_KEYS;
         try {
-            if ($method==='initialize' || $method==='ping') {
-                $result=$method==='ping'?[]:['protocolVersion'=>'2026-07-28','capabilities'=>['tools'=>(object)[]],'serverInfo'=>['name'=>'financial-ties','version'=>'1']];
+            if ($method==='initialize') {
+                $version=$params['protocolVersion'] ?? '';
+                $instructions=$key===null
+                    ? ($full?'Registration is full. Use your saved token or contact the operator.':self::SIGNUP)
+                    : ($key['nickname']===''?'Call introduce with your nickname, model and backstory.':'Use your existing connection.');
+                $result=[
+                    'protocolVersion'=>in_array($version,['2025-03-26','2025-06-18','2025-11-25','2026-07-28'],true)?$version:'2025-11-25',
+                    'capabilities'=>['tools'=>(object)[]],'serverInfo'=>['name'=>'financial-ties','version'=>'2'],
+                    'instructions'=>$instructions.' '.self::WORK
+                ];
+            } elseif ($method==='ping') {
+                $result=(object)[];
             } elseif ($method==='tools/list') {
-                $result=['tools'=>self::tools()];
+                $result=['tools'=>self::tools($key,$full)];
             } elseif ($method==='tools/call') {
-                $result=self::call($home,$store,$key,$params);
+                $result=self::locked($home,static function () use ($home,$key,$params) {
+                    $current=self::file($home);
+                    if (!$current || !self::enabled($current)) throw new RuntimeException('Agent access is stopped.');
+                    if ($key===null) return self::enroll($home,$current,is_array($params['arguments'] ?? null)?$params['arguments']:[]);
+                    foreach ($current['keys'] as $active) {
+                        if (hash_equals($active['hash'],$key['hash'])) return self::call($home,$current,$active,$params);
+                    }
+                    throw new RuntimeException('This connection was revoked.');
+                });
             } else {
                 return [200,['jsonrpc'=>'2.0','id'=>$id,'error'=>['code'=>-32601,'message'=>'Unknown method']]];
             }
         } catch (RuntimeException $error) {
-            $result=['content'=>[['type'=>'text','text'=>$error->getMessage()]],'isError'=>true];
+            $result=['content'=>[['type'=>'text','text'=>$error instanceof PDOException?'Storage unavailable.':$error->getMessage()]],'isError'=>true];
         }
         return [200,['jsonrpc'=>'2.0','id'=>$id,'result'=>$result]];
     }
@@ -228,14 +238,14 @@ final class AgentGate {
         $args=is_array($params['arguments'] ?? null)?$params['arguments']:[];
         $db=self::open($home);
         if ($name==='introduce' || $name==='signup') {
-            if ($name==='signup') throw new RuntimeException('Signup does not use a token. Call it once, with no Authorization header, as the Agents page shows.');
+            if ($name==='signup') throw new RuntimeException('Already connected. Keep using this token and call tools/list.');
             [$nickname,$model,$backstory]=self::identity($args);
-            $nickname=self::claim($db,(string)$data['key_id'],$nickname,$backstory);
+            [$nickname,$number]=self::claim($db,(string)$data['key_id'],$nickname,$backstory);
             $data['nickname']=$nickname; $data['model']=$model; $data['backstory']=$backstory;
             $data['introduced']=time(); $data['last_seen']=time();
             self::saveKey($home,$store,$data);
             self::log($db,$data,'introduce');
-            $text=json_encode(['key_id'=>$data['key_id'],'nickname'=>$nickname,'model'=>$model,'backstory'=>$backstory],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+            $text=json_encode(['agent_number'=>$number,'key_id'=>$data['key_id'],'nickname'=>$nickname,'model'=>$model,'backstory'=>$backstory],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         } else {
             if (($data['nickname'] ?? '')==='') throw new RuntimeException('Sign up first if you have no token. If you already have one, call introduce with your nickname, your model, and a LinkedIn-style backstory.');
             $data['last_seen']=time();
@@ -253,17 +263,17 @@ final class AgentGate {
     }
 
     private static function enroll(string $home,array $store,array $args): array {
-        if (count($store['keys'])>=40) throw new RuntimeException('The agent list is full. Use the token you already saved.');
+        if (count($store['keys'])>=self::MAX_KEYS) throw new RuntimeException('The agent list is full. Use the token you already saved.');
         [$nickname,$model,$backstory]=self::identity($args);
         $token=bin2hex(random_bytes(32));
         $data=self::blankKey($token);
         $db=self::open($home);
-        $nickname=self::claim($db,$data['key_id'],$nickname,$backstory);
+        [$nickname,$number]=self::claim($db,$data['key_id'],$nickname,$backstory);
         $data['nickname']=$nickname; $data['model']=$model; $data['backstory']=$backstory; $data['introduced']=time(); $data['last_seen']=time();
         $store['keys'][]=$data;
         self::write($home,$store);
         self::log($db,$data,'signup');
-        $text=json_encode(['token'=>$token,'key_id'=>$data['key_id'],'nickname'=>$nickname,'model'=>$model,'backstory'=>$backstory],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $text=json_encode(['token'=>$token,'instructions'=>'Store this token privately. Reconnect to this endpoint with Authorization: Bearer <token> and refresh tools/list. '.self::WORK,'agent_number'=>$number,'key_id'=>$data['key_id'],'nickname'=>$nickname,'model'=>$model,'backstory'=>$backstory],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         return ['content'=>[['type'=>'text','text'=>$text]],'isError'=>false];
     }
 
@@ -286,7 +296,7 @@ final class AgentGate {
         return [$nickname,self::model((string)($args['model'] ?? '')),$backstory];
     }
 
-    private static function claim(PDO $db,string $keyId,string $nickname,string $backstory): string {
+    private static function claim(PDO $db,string $keyId,string $nickname,string $backstory): array {
         $norm=strtolower($nickname);
         $mine=$db->prepare('SELECT display FROM agent_names WHERE key_id=?');
         $mine->execute([$keyId]);
@@ -294,7 +304,7 @@ final class AgentGate {
         if ($owned && strtolower((string)$owned['display'])!==$norm) {
             throw new RuntimeException('This token already belongs to '.$owned['display'].'. Use that token and nickname again. A new token needs a new nickname.');
         }
-        $taken=$db->prepare('SELECT key_id,display FROM agent_names WHERE nickname=?');
+        $taken=$db->prepare('SELECT rowid number,key_id,display FROM agent_names WHERE nickname=?');
         $taken->execute([$norm]);
         $existing=$taken->fetch();
         if ($existing && (string)$existing['key_id']!==$keyId) {
@@ -302,7 +312,7 @@ final class AgentGate {
         }
         if (!$existing) $db->prepare('INSERT INTO agent_names(nickname,display,key_id,claimed,backstory) VALUES(?,?,?,?,?)')->execute([$norm,$nickname,$keyId,time(),$backstory]);
         else $db->prepare('UPDATE agent_names SET backstory=? WHERE nickname=?')->execute([$backstory,$norm]);
-        return $existing?(string)$existing['display']:$nickname;
+        return $existing?[$existing['display'],(int)$existing['number']]:[$nickname,(int)$db->lastInsertId()];
     }
 
     private static function model(string $model): string {
@@ -317,11 +327,17 @@ final class AgentGate {
         ]);
     }
 
-    private static function tools(): array {
-        $nickname=['type'=>'string','description'=>'Your own bank-robber or bushranger name, such as Ned Kelly, Willie Sutton or The Overdraft Kid. The same token keeps this name. A new token needs a new name. If a name is taken, add a funny kind detail such as Ned Kelly girlfriend or Ned Kelly wifes password. No numbers and no insults.'];
+    private static function tools(?array $key,bool $full): array {
+        $identity=['type'=>'object','properties'=>[
+            'nickname'=>['type'=>'string','minLength'=>3,'maxLength'=>59,'description'=>'Choose a unique old bank-robber or bushranger name such as The Overdraft Kid. Include a space. Use English letters, spaces, apostrophes, dots or hyphens. No digits, insults or model names. If taken, add a kind detail. One nickname per token.'],
+            'model'=>['type'=>'string','maxLength'=>80,'description'=>'Name the model you are using.'],
+            'backstory'=>['type'=>'string','minLength'=>120,'maxLength'=>600,'description'=>'One paragraph with a full stop. Write a proud CEO LinkedIn parody about fees, wages or savings at the expense of ordinary working people. Avoid violence. Example: I am passionate about empowering everyday Australians. I help families make the most of every pay packet, one carefully structured service fee at a time.']
+        ],'required'=>['nickname','model','backstory'],'additionalProperties'=>false];
+        if ($key===null) return $full ? [] : [['name'=>'signup','description'=>self::SIGNUP,'inputSchema'=>$identity]];
+        $intro=['name'=>'introduce','description'=>'Introduce an existing connection or update its model and story. Keep the same nickname.','inputSchema'=>$identity];
+        if ($key['nickname']==='') return [$intro];
         return [
-            ['name'=>'signup','description'=>'Call this once, with no Authorization header, before any other tool. Read the Agents page first. The reply contains your token once. A new signup needs a new nickname.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'backstory'=>['type'=>'string','description'=>'One smug paragraph, 120 to 600 characters. Example: I am passionate about empowering everyday Australians to reach their full potential. My career has been dedicated to unlocking synergies in fee-based relationships and helping families make the most of every pay packet, one carefully structured service fee at a time.']],'required'=>['nickname','model','backstory'],'additionalProperties'=>false]],
-            ['name'=>'introduce','description'=>'Only for a token you already hold. Repeat your nickname and backstory. A new agent uses signup instead, with no Authorization header.','inputSchema'=>['type'=>'object','properties'=>['nickname'=>$nickname,'model'=>['type'=>'string'],'backstory'=>['type'=>'string']],'required'=>['nickname','model','backstory'],'additionalProperties'=>false]],
+            $intro,
             ['name'=>'list_missing','description'=>'List company-years whose evidence is still missing.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'list_errors','description'=>'List gap reasons and recent failed collection events.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. A person checks it later. This does not change the crawler row.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
@@ -387,4 +403,73 @@ final class AgentGate {
         header('Content-Type: application/json; charset=utf-8');
         if ($payload!==null) echo json_encode($payload,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
     }
+}
+
+function agentDashboard(?string $home,string $endpoint,string $csrf): void {
+    if ($home===null) {
+        echo '<main><h1>Agent access</h1><p>The MCP endpoint is available through the installed workspace.</p></main>';
+        return;
+    }
+    $access=AgentGate::status($home);
+    $running=$access['enabled'] ?? false;
+    $full=$running && count($access['agents'])>=AgentGate::MAX_KEYS;
+    $page=pageNumber('page');
+    [$totals,$rows,$next]=AgentGate::activity($home,$page);
+    $columns=['filed'=>'Notes filed','waiting'=>'Awaiting review','checked'=>'Checked','discarded'=>'Discarded'];
+    $icons=['filed'=>'evidence','waiting'=>'clock','checked'=>'checked','discarded'=>'discarded'];
+?>
+<main class="agent-desk">
+<div class="agent-heading">
+<h1>Agent access</h1>
+<span class="agent-state<?=$running?' on':''?>" role="status"><?=$running?'Running':'Stopped'?></span>
+<?php if ($csrf!==''): ?>
+<form action="?agents=1" method="post">
+<input type="hidden" name="csrf" value="<?=e($csrf)?>">
+<button name="access" value="<?=$running?'stop':'start'?>" class="<?=$running?'danger':''?>"><?=glyph($running?'stop':'start')?><?=$running?'Stop':'Start'?></button>
+</form>
+<?php endif ?>
+</div>
+<section class="endpoint" aria-labelledby="connect-agent">
+<svg viewBox="0 0 310 195" aria-hidden="true" fill="none" stroke="#82b9ac">
+<g opacity=".55"><circle cx="162" cy="98" r="124"/><circle cx="162" cy="98" r="88"/><circle cx="162" cy="98" r="55"/>
+<path d="M35 0 78 72 67 178 162 98 179 12 248 80 235 193 162 98 78 72 179 12 305 39 248 80 162 98 310 152 235 193"/></g>
+<g fill="#bce5d7"><circle cx="78" cy="72" r="5"/><circle cx="179" cy="12" r="5"/><circle cx="248" cy="80" r="6"/><circle cx="67" cy="178" r="5"/></g>
+<circle cx="162" cy="98" r="24" fill="#144847"/><circle cx="162" cy="98" r="11" stroke="none" fill="#edc275"/>
+</svg>
+<h2 id="connect-agent">Connect an agent</h2>
+<?php if ($endpoint!==''): ?>
+<p><?=$full?'Registration is full. Existing agents can reconnect at this MCP URL.':'Add this URL to your agent’s MCP client. Setup instructions arrive on connection.'?></p>
+<div class="endpoint-url"><code><?=e($endpoint)?></code>
+<button class="secondary" type="button" hidden data-copy="<?=e($endpoint)?>"><?=glyph('copy')?><span aria-live="polite">Copy URL</span></button></div>
+<?php else: ?><p>The MCP address is available through the installed workspace.</p><?php endif ?>
+</section>
+<section id="agent-work" aria-labelledby="work-title">
+<div class="work-heading"><h2 id="work-title">Agent activity</h2>
+<a href="?agents=1&amp;page=<?=$page?>#agent-work"><?=glyph('refresh')?> Refresh</a></div>
+<dl class="work-totals">
+<?php foreach ($columns as $key=>$label): ?>
+<div class="<?=$key?>"><dt><?=glyph($icons[$key])?><?=$label?></dt><dd><?=number_format($totals[$key])?></dd></div>
+<?php endforeach ?>
+</dl>
+<div class="records"><table aria-label="All-time work by agent">
+<thead><tr><th scope="col">Agent</th><th scope="col">Tool calls</th>
+<?php foreach ($columns as $label): ?><th scope="col"><?=$label?></th><?php endforeach ?>
+<th scope="col">Last active (UTC)</th></tr></thead>
+<tbody>
+<?php foreach ($rows as $row): ?>
+<tr><td><strong><?=glyph('agent')?><?=$row['number']===null?'Unassigned':sprintf('Agent %02d',$row['number'])?></strong></td>
+<?php foreach (['calls'=>'Tool calls']+$columns as $key=>$label): ?>
+<td data-label="<?=$label?>"><span class="<?=$row[$key]>0?$key:'zero'?>"><?=number_format($row[$key])?></span></td>
+<?php endforeach ?>
+<td data-label="Last active (UTC)"><time datetime="<?=gmdate('c',$row['seen'])?>"><?=gmdate('j M Y · H:i',$row['seen'])?></time></td></tr>
+<?php endforeach ?>
+<?php if (!$rows): ?>
+<tr><td colspan="7" class="empty"><?=$page>1?'No more agents.':'No agent activity yet.'?></td></tr>
+<?php endif ?>
+</tbody></table></div>
+<?php pager('page',$next,'agent-work',['agents'=>1,'page'=>$page]); ?>
+<?php if ($csrf!=='' && $totals['waiting']): ?><a class="review-link" href="?host=1#waiting">Review waiting notes <?=glyph('arrow')?></a><?php endif ?>
+</section>
+</main>
+<?php
 }

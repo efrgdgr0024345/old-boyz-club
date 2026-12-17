@@ -40,13 +40,13 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
                 $notice = 'Storage saved. The secret is not shown again. The bucket, region and access key are shown below.';
             } elseif (isset($_POST['open_agent'])) {
                 AgentGate::openDoor($home);
-                $notice = 'Agent access is open. Send an agent to the Agents tab. Each agent signs up there and gets its own token.';
+                $notice = 'Agent access started. Copy the connection URL on the Agents page.';
             } elseif (isset($_POST['enable_agent'])) {
                 AgentGate::setEnabled($home, true);
-                $notice = 'Agent access is on. The same token still works.';
+                $notice = 'Agent access started.';
             } elseif (isset($_POST['disable_agent'])) {
                 AgentGate::setEnabled($home, false);
-                $notice = 'Agent access is off. The token is kept. Turn it on to let the agent call again.';
+                $notice = 'Agent access stopped. Existing connections can resume when you start access again.';
             } elseif (isset($_POST['clear_agent'])) {
                 AgentGate::clear($home);
                 $notice = 'Agent access removed. Existing notes stay in the review list.';
@@ -111,7 +111,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         $agent = AgentGate::status($home);
         $h = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         echo '<details class="sheet"><summary>Agent access</summary>';
-        echo '<p>Open the door, then send an agent to the <a href="?agents=1">Agents</a> page. That page tells the agent how to sign up. Each agent gets its own token, which is shown to the agent once and is not stored here in plain text. Turn the door off to stop every agent. A note is flagged “added by agent” and does not change the crawler row.</p>';
+        echo '<p>Use the <a href="?agents=1">Agents page</a> to start or stop access, copy the MCP endpoint and see work by agent. Setup takes place over the connection.</p>';
         if ($agent === null) {
             echo '<p>The door is closed. No agent can sign up.</p>';
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button name="open_agent" value="1">Open agent access</button></form>';
@@ -136,6 +136,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
         }
         foreach ($notes as $note) {
             echo '<form method="post" action="?host=1"><p><b>'.$h((string)$note['year']).' '.$h((string)$note['symbol']).'</b> · '.$h((string)$note['flag']);
+            if ($note['agent_number']!==null) echo sprintf(' · Agent %02d',$note['agent_number']);
             if (is_string($note['nickname'] ?? null) && $note['nickname']!=='') echo ' · '.$h($note['nickname']).' · '.$h((string)($note['model'] ?? '')).' · key '.$h((string)($note['key_id'] ?? ''));
             echo '<br>'.$h((string)$note['note']);
             if (is_string($note['pdf']) && $note['pdf']!=='') echo '<br>'.$h($note['pdf']);
@@ -259,8 +260,7 @@ function hostReportText(?string $home): string {
     $add('  pdf_storage: '.($stored ? 'configured '.$stored['bucket'].' '.$stored['region'] : 'not configured'));
     $agentState = is_string($home) && $home !== '' ? AgentGate::status($home) : null;
     $add('  agent_access: '.($agentState===null ? 'not configured' : ($agentState['enabled'] ? 'on' : 'off')));
-    if ($agentState!==null && $agentState['nickname']!=='') $add('  agent_nickname: '.$agentState['nickname'].' · '.$agentState['model']);
-    if ($agentState!==null && $agentState['backstory']!=='') $add('  agent_backstory: '.$agentState['backstory']);
+    if ($agentState!==null) $add('  agent_count: '.count($agentState['agents']));
 
     $add('');
     $add('writable:');

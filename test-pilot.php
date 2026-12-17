@@ -185,13 +185,22 @@ try {
             expectPilot($signup[0]===200 && ($signup[1]['result']['isError'] ?? true)===false && preg_match('/"token":"([a-f0-9]{64})"/',$signupText,$found)===1);
             $third=AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'list_missing','arguments'=>(object)[]]]),'Bearer '.$found[1]);
             expectPilot(str_contains($third[1]['result']['content'][0]['text'],'CBA'));
-            $roster=AgentGate::roster($agentHome);
-            expectPilot(count($roster)>=2 && $roster[0]['nickname']==='The Overdraft Kid' && $roster[0]['checked']===1);
-            $brief=AgentGate::briefing($agentHome,'https://easyai.com.au/boysclub/loader.php');
-            expectPilot(str_contains($brief,'?mcp=1') && str_contains($brief,'signup') && str_contains($brief,'The Overdraft Kid') && str_contains($brief,'Payroll Ned'));
-            AgentGate::setEnabled($agentHome,false);
-            expectPilot(str_contains(AgentGate::briefing($agentHome,'https://easyai.com.au/boysclub/loader.php'),'The door is closed'));
-            AgentGate::setEnabled($agentHome,true);
+            $call('insert_for_review',['year'=>2025,'symbol'=>'CBA','note'=>'Another note']);
+            $call('insert_for_review',['year'=>2025,'symbol'=>'CBA','note'=>'A third note']);
+            $db=AgentGate::open($agentHome);
+            AgentGate::review($db,(int)AgentGate::pending($db)[0]['id'],'discard');
+            [$totals,$agents,$next]=AgentGate::activity($agentHome);
+            expectPilot($totals===['filed'=>3,'waiting'=>1,'checked'=>1,'discarded'=>1]);
+            expectPilot(!$next && count($agents)===3);
+            $first=array_column($agents,null,'number')[1];
+            expectPilot($first['filed']===3 && $first['waiting']===1 && $first['checked']===1 && $first['discarded']===1);
+            expectPilot(!str_contains(json_encode($agents),'Overdraft') && !str_contains(json_encode($agents),'key_id'));
+            AgentGate::revoke($agentHome,$row['key_id']);
+            expectPilot($call('list_missing')[0]===401 && AgentGate::activity($agentHome)[0]===$totals);
+            for ($i=0;$i<20;$i++) {
+                $db->prepare('INSERT INTO agent_names(nickname,display,key_id,claimed) VALUES(?,?,?,?)')->execute(["x$i","x$i","former$i",time()]);
+            }
+            expectPilot(AgentGate::activity($agentHome)[2] && count(AgentGate::activity($agentHome,2)[1])===3);
         } finally {
             unset($agent);
             foreach (glob($agentHome.'/*') ?: [] as $path) if (is_file($path)) unlink($path);

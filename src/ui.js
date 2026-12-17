@@ -56,6 +56,7 @@
       results.hidden = false;
   }, () => results.hidden = true);
   document.addEventListener('DOMContentLoaded', () => {
+    document.querySelector('.endpoint [data-copy]')?.removeAttribute('hidden');
     for (const input of document.querySelectorAll('[data-lookup]')) {
       lookup(input, data => {
         for (const [,name,context,,id] of data) {
@@ -99,10 +100,16 @@
       close();
     }
     if (e.target.closest('a[href="#weights"]')) document.querySelector('#weights').open = true;
-    if (e.target.matches('[data-copy]')) {
-      const text = e.target.dataset.copy;
-      try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; }
-      catch { window.prompt('Copy citation',text); }
+    const button = e.target.closest('[data-copy]');
+    if (button) {
+      const label = button.querySelector('span') || button;
+      const original = label.textContent;
+      if (original === 'Copied') return;
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy);
+        label.textContent = 'Copied';
+        setTimeout(() => { label.textContent = original; }, 2000);
+      } catch { window.prompt(original,button.dataset.copy); }
     }
   });
   document.addEventListener('DOMContentLoaded', () => {

@@ -210,6 +210,58 @@ with tempfile.TemporaryDirectory() as tmp:
             stats = request('?stats=1')
             assert '0 requests</b>' in stats and '4 fresh cache hits' in stats
             assert json.loads(saved[0].read_text()) == boards
+        # The public endpoint supplies its own setup protocol. Only an operator can start or stop it.
+        def rpc(method, params=None, bearer=None, status=200, notify=False):
+            msg = dict(jsonrpc='2.0', method=method, params=params or {})
+            if not notify:
+                msg['id'] = 1
+            headers = {'Content-Type': 'application/json'}
+            if bearer:
+                headers['Authorization'] = 'Bearer ' + bearer
+            req = urllib.request.Request('http://'+host+'/loader.php?mcp=1', json.dumps(msg).encode(), headers)
+            try:
+                res = urllib.request.urlopen(req, timeout=10)
+            except urllib.error.HTTPError as error:
+                res = error
+            assert res.code == status, res.code
+            return json.loads(res.read()) if status != 202 else None
+
+        stopped = request('?agents=1')
+        assert 'Stopped' in stopped and 'No agent activity yet' in stopped
+        assert 'http://'+host+'/loader.php?mcp=1' in stopped
+        csrf = token(stopped,'csrf')
+        request('?agents=1',access='start',csrf='bad',status=403)
+        request('?agents=1',access='invalid',csrf=csrf,status=422)
+        rpc('initialize',status=401)
+        assert 'value="stop"' in request('?agents=1',access='start',csrf=csrf)
+        setup = rpc('initialize',dict(protocolVersion='2025-06-18'))['result']
+        assert setup['protocolVersion']=='2025-06-18' and 'signup' in setup['instructions']
+        rpc('notifications/initialized',status=202,notify=True)
+        schema = rpc('tools/list')['result']['tools']
+        assert [t['name'] for t in schema]==['signup']
+        assert schema[0]['inputSchema']['required']==['nickname','model','backstory']
+        rpc('tools/call',dict(name='list_missing'),status=401)
+        signup = dict(name='signup',arguments=dict(nickname='Payroll Ned',model='private-model',
+            backstory='I help every household to spend wisely. My greatest pride is improving the bottom line by collecting a service fee on every transaction.'))
+        rpc('tools/call',signup,bearer='invalid',status=401)
+        rpc('tools/call',signup,status=202,notify=True)
+        identity = json.loads(rpc('tools/call',signup)['result']['content'][0]['text'])
+        assert identity['agent_number']==1
+        bearer = identity['token']
+        assert 'Bearer' in identity['instructions']
+        tools = rpc('tools/list',bearer=bearer)['result']['tools']
+        assert 'list_missing' in [t['name'] for t in tools]
+        assert rpc('tools/call',dict(name='list_missing'),bearer)['result']['isError'] is False
+        activity = request('?agents=1')
+        assert 'Agent 01' in activity and 'Awaiting review' in activity
+        for hidden in [bearer,identity['key_id'],'Payroll Ned','private-model','backstory','nickname','signup','Bearer']:
+            assert hidden not in activity
+        assert 'Stopped' in request('?agents=1',access='stop',csrf=csrf)
+        rpc('initialize',status=403)
+        rpc('tools/call',dict(name='list_missing'),bearer,status=403)
+        assert 'Agent 01' in request('?agents=1',access='start',csrf=csrf)
+        assert rpc('tools/call',dict(name='list_missing'),bearer)['result']['isError'] is False
+        print('PASS operator controls, anonymous activity, MCP discovery, signup, stop and resume')
         # A private import goes through the verified, installed release, never through HTTP.
         private = [
             dict(type='company', id='new-company', name='Extra Company'),
@@ -230,6 +282,9 @@ with tempfile.TemporaryDirectory() as tmp:
         request(pin_action='logout', pin_csrf=token(request('?pin=manage')))
         assert 'Extra Director' not in request('?suggest=1&q=Extra')
         assert 'Extra Director' not in request('?agents=1&suggest=1&q=Extra')
+        assert 'Enter your PIN' in request('?agents=1',access='stop',csrf=csrf)
+        assert 'Agent 01' not in request('?agents=1')
+        rpc('initialize',bearer=bearer)
         overview = request()
         assert 'Financial Ties' in overview and 'BlueScope Steel' in overview
         assert 'Refresh boards' not in overview and 'Enter your PIN' not in overview
@@ -241,6 +296,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'Enter your PIN' in request('?crawler=1', task='start')
         assert 'Enter your PIN' in request(refresh='invalid')
         assert 'Computershare' in request(pin_action='login', pin_csrf=token(request('?crawler=1')), pin=pin)
+
         print('PASS PIN, installation, corrupt loader rejection, self-update, current release and re-login')
     finally:
         server.terminate()

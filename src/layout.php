@@ -62,6 +62,13 @@ function glyph(string $name): string {
         'arrow'=>'M3 12h17m-7-7 7 7-7 7','next'=>'m9 6 6 6-6 6',
         'menu'=>'M3 5h18M3 12h18M3 19h18','lock'=>'M5 10h14v11H5ZM8 10V7a4 4 0 1 1 8 0v3m-4 4v3',
         'data'=>'M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0',
+        'copy'=>'M8 8h12v13H8ZM16 8V3H3v13h5',
+        'refresh'=>'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
+        'start'=>'M6 4v16l13-8Z','stop'=>'M5 5h14v14H5Z',
+        'clock'=>'M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M12 7v5l3 2',
+        'checked'=>'M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M8 12l3 3 5-6',
+        'discarded'=>'M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M9 9l6 6m0-6-6 6',
+        'agent'=>'M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM12 7V3m-2 0h4M9 12v2m6-2v2M1 12v3m22-3v3',
         'compare'=>'m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5',
     ];
     return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="'.$paths[$name].'"/></svg>';
@@ -69,8 +76,7 @@ function glyph(string $name): string {
 
 function pageNav(string $active, array $scenario=[]): void {
     $workspace=['crawler'=>'Collection','documents'=>'Documents','review'=>'Review','agents'=>'Agents','host'=>'Host'];
-    if ($active==='agents') $workspace=['agents'=>'Agents'];
-    if (defined('OBC_DIRECTORY') && $active!=='agents') $workspace['installer']='Updates';
+    if (defined('OBC_DIRECTORY')) $workspace['installer']='Updates';
     $selected=isset($workspace[$active])?'workspace':match($active){
         'cards'=>'companies','archive','stats'=>'evidence',default=>$active
     };
@@ -106,8 +112,8 @@ function pageNav(string $active, array $scenario=[]): void {
 </form>
 <details class="scope"><summary><?=glyph('data')?><?=$active==='crawler'?'Collection pilot':'Partial coverage'?> ⌄</summary>
 <div><b>Reviewed reports &amp; dated snapshots</b><p>Board observations and separately sourced relationships. Open a profile to check its dates and evidence. The IOZ pilot is separate.</p><a href="?evidence=1">View coverage →</a></div></details>
+<?php else: ?><span class="workspace-label"><?=glyph('workspace')?> Workspace</span><?php endif ?>
 <?php if (defined('OBC_DIRECTORY') || defined('FT_LOCAL_AUTH')): ?><a class="locking" href="?pin=manage"><?=glyph('lock')?> Lock</a><?php endif ?>
-<?php else: ?><span>Agent briefing</span><?php endif ?>
 </header>
 <div id="content" tabindex="-1"></div>
 <?php if ($selected==='workspace'): ?>
