@@ -129,8 +129,10 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button class="danger" name="clear_agent" value="1">Remove agent access</button></form>';
         }
         echo '</details>';
-        $notes = AgentGate::pending(AgentGate::open($home));
-        echo '<section class="sheet" id="waiting"><h2>Waiting for a person</h2><p>Read the cited source before marking a note checked. Checking leaves crawler rows unchanged.</p>';
+        $notes = AgentGate::pending(AgentGate::open($home),pageNumber('notes'));
+        $more=count($notes)>100;
+        if ($more) array_pop($notes);
+        echo '<section class="sheet" id="waiting"><h2>Waiting for a person</h2><p>These notes are live. Check the source to confirm a note, or discard it to remove it from public view.</p>';
         if ($notes === []) {
             echo '<p>No unchecked agent notes.</p>';
         }
@@ -143,6 +145,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '</p><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="note_id" value="'.(int)$note['id'].'"><input type="hidden" name="review_agent" value="1">';
             echo '<button name="decision" value="check">Mark checked</button> <button class="danger" name="decision" value="discard">Discard</button></form>';
         }
+        pager('notes',$more,'waiting',['host'=>1]);
         echo '</section>';
     }
     echo '<section class="sheet"><h2>Host report</h2><p><a href="?host=1&copy=1">Plain text</a></p>';

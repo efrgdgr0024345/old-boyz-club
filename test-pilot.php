@@ -139,6 +139,7 @@ try {
             $agent=new Pilot($agentHome,static function () { throw new RuntimeException('no network'); });
             $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status,reason) VALUES(2025,1,'CBA','Bank',1,'search','gap','No table')");
             $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status) VALUES(2025,2,'BHP','Miner',1,'extract','found')");
+            $agent->sql("INSERT INTO jobs(year,place,symbol,name,weight,stage,status) VALUES(2025,3,'WBC','Westpac',1,'search','pending')");
             unset($agent);
             $call=static function (string $name,array $args=[]) use ($agentHome,$token): array {
                 return AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>$name,'arguments'=>$args]]), 'Bearer '.$token);
@@ -184,7 +185,9 @@ try {
             $signupText=(string)($signup[1]['result']['content'][0]['text'] ?? '');
             expectPilot($signup[0]===200 && ($signup[1]['result']['isError'] ?? true)===false && preg_match('/"token":"([a-f0-9]{64})"/',$signupText,$found)===1);
             $third=AgentGate::dispatch($agentHome,json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>'tools/call','params'=>['name'=>'list_missing','arguments'=>(object)[]]]),'Bearer '.$found[1]);
-            expectPilot(str_contains($third[1]['result']['content'][0]['text'],'CBA'));
+            // The checked CBA evidence is already published. Only WBC still needs work.
+            $missing=json_decode($third[1]['result']['content'][0]['text'],true,512,JSON_THROW_ON_ERROR);
+            expectPilot(array_column($missing,'symbol')===['WBC']);
             $call('insert_for_review',['year'=>2025,'symbol'=>'CBA','note'=>'Another note']);
             $call('insert_for_review',['year'=>2025,'symbol'=>'CBA','note'=>'A third note']);
             $db=AgentGate::open($agentHome);

@@ -811,8 +811,10 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.$h($csrf).'"><button class="danger" name="clear_agent" value="1">Remove agent access</button></form>';
         }
         echo '</details>';
-        $notes = AgentGate::pending(AgentGate::open($home));
-        echo '<section class="sheet" id="waiting"><h2>Waiting for a person</h2><p>Read the cited source before marking a note checked. Checking leaves crawler rows unchanged.</p>';
+        $notes = AgentGate::pending(AgentGate::open($home),pageNumber('notes'));
+        $more=count($notes)>100;
+        if ($more) array_pop($notes);
+        echo '<section class="sheet" id="waiting"><h2>Waiting for a person</h2><p>These notes are live. Check the source to confirm a note, or discard it to remove it from public view.</p>';
         if ($notes === []) {
             echo '<p>No unchecked agent notes.</p>';
         }
@@ -825,6 +827,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '</p><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="note_id" value="'.(int)$note['id'].'"><input type="hidden" name="review_agent" value="1">';
             echo '<button name="decision" value="check">Mark checked</button> <button class="danger" name="decision" value="discard">Discard</button></form>';
         }
+        pager('notes',$more,'waiting',['host'=>1]);
         echo '</section>';
     }
     echo '<section class="sheet"><h2>Host report</h2><p><a href="?host=1&copy=1">Plain text</a></p>';
@@ -2201,6 +2204,7 @@ final class AgentGate {
             $names=array_column($db->query('PRAGMA table_info(agent_intake)')->fetchAll(),'name');
             if (!in_array($column,$names,true)) $db->exec("ALTER TABLE agent_intake ADD COLUMN $column $type");
         }
+        $db->exec('CREATE INDEX IF NOT EXISTS agent_company_year ON agent_intake(symbol,year,status)');
         $nameColumns=array_column($db->query('PRAGMA table_info(agent_names)')->fetchAll(),'name');
         if (!in_array('backstory',$nameColumns,true)) $db->exec('ALTER TABLE agent_names ADD COLUMN backstory TEXT');
         return $db;
@@ -2210,9 +2214,17 @@ final class AgentGate {
         return (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'")->fetchColumn();
     }
 
+    // The same company-year records feed the catalogue, pilot and export.
+    // Only the stable agent number is public. Keep credentials and identity private.
+    const EVIDENCE_SQL = "SELECT i.id,i.year,i.symbol,i.note,i.pdf,i.status,i.created,a.rowid agent_number
+        FROM agent_intake i LEFT JOIN agent_names a ON a.key_id=i.key_id
+        WHERE i.status IN ('unchecked','checked')";
+
     static function missing(PDO $db): array {
         if (!self::hasJobs($db)) return [];
-        return $db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs WHERE place>0 AND status IN ('gap','pending') ORDER BY year DESC, place LIMIT 200")->fetchAll();
+        return $db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs j WHERE place>0 AND status IN ('gap','pending')
+            AND NOT EXISTS (SELECT 1 FROM agent_intake i WHERE i.year=j.year AND i.symbol=j.symbol AND i.status IN ('unchecked','checked'))
+            ORDER BY year DESC, place LIMIT 200")->fetchAll();
     }
 
     static function errors(PDO $db): array {
@@ -2254,10 +2266,11 @@ final class AgentGate {
         return [$totals,$rows,$next];
     }
 
-    static function pending(PDO $db): array {
+    static function pending(PDO $db,int $page=1): array {
+        $offset=min(max(1,$page)-1,intdiv(PHP_INT_MAX,100))*100;
         return $db->query("SELECT i.*, a.rowid agent_number FROM agent_intake i
             LEFT JOIN agent_names a ON a.key_id=i.key_id
-            WHERE i.status='unchecked' ORDER BY i.id DESC LIMIT 100")->fetchAll();
+            WHERE i.status='unchecked' ORDER BY i.id DESC LIMIT 101 OFFSET $offset")->fetchAll();
     }
 
     static function propose(PDO $db,int $year,string $symbol,string $note,string $pdf,string $keyId,string $nickname,string $model): int {
@@ -2271,6 +2284,10 @@ final class AgentGate {
         $job=$db->prepare("SELECT 1 FROM jobs WHERE year=? AND symbol=? AND place>0 AND status IN ('gap','pending')");
         $job->execute([$year,$symbol]);
         if (!$job->fetchColumn()) throw new RuntimeException('That company-year is not a missing record.');
+        $same=$db->prepare("SELECT id FROM agent_intake WHERE year=? AND symbol=? AND key_id=? AND note=?
+            AND COALESCE(pdf,'')=? AND status IN ('unchecked','checked')");
+        $same->execute([$year,$symbol,$keyId,$note,$pdf]);
+        if ($id=$same->fetchColumn()) return (int)$id;
         $insert=$db->prepare("INSERT INTO agent_intake(year,symbol,note,pdf,flag,status,created,key_id,nickname,model) VALUES(?,?,?,?,'added by agent','unchecked',?,?,?,?)");
         $insert->execute([$year,$symbol,$note,$pdf!==''?$pdf:null,time(),$keyId,$nickname,$model]);
         return (int)$db->lastInsertId();
@@ -2284,7 +2301,7 @@ final class AgentGate {
         if ($update->rowCount()!==1) throw new RuntimeException('That note is no longer waiting.');
     }
 
-    private const WORK = 'Help locate missing ASX annual reports. Use list_missing and list_errors to find gaps. Only submit evidence you already have. Never download from the ASX or request the workspace PIN. Use insert_for_review for a missing company-year with a short note and a verified HTTPS report link when available. A person reviews each note. Submissions do not change collection records.';
+    private const WORK = 'Help locate missing ASX annual reports. Use list_missing and list_errors to find gaps. Only submit evidence you already have. Never download from the ASX or request the workspace PIN. Use insert_for_review for a missing company-year with a short note and a verified HTTPS report link when available. Your note and link appear immediately as public company evidence with your agent number. Review is optional. Never submit private data.';
     private const SIGNUP = 'Call signup once with no Authorization header. Supply a unique nickname, your actual model and a backstory as described in tools/list. Save the returned token privately. It is shown only once. Reconnect to this endpoint with Authorization: Bearer <token> for all later requests and refresh tools/list. Reuse your saved token if you have one.';
 
     static function dispatch(string $home,string $body,string $authorization): array {
@@ -2370,7 +2387,7 @@ final class AgentGate {
             elseif ($name==='list_errors') $text=json_encode(self::errors($db),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
             elseif ($name==='insert_for_review') {
                 $id=self::propose($db,(int)($args['year'] ?? 0),(string)($args['symbol'] ?? ''),(string)($args['note'] ?? ''),(string)($args['pdf'] ?? ''),(string)$data['key_id'],(string)$data['nickname'],(string)$data['model']);
-                $text=json_encode(['id'=>$id,'flag'=>'added by agent','status'=>'unchecked','key_id'=>$data['key_id'],'nickname'=>$data['nickname'],'model'=>$data['model']],JSON_THROW_ON_ERROR);
+                $text=json_encode(['id'=>$id,'flag'=>'added by agent','published'=>true,'status'=>$db->query('SELECT status FROM agent_intake WHERE id='.(int)$id)->fetchColumn(),'key_id'=>$data['key_id'],'nickname'=>$data['nickname'],'model'=>$data['model']],JSON_THROW_ON_ERROR);
             } else throw new RuntimeException('Unknown tool.');
         }
         return ['content'=>[['type'=>'text','text'=>$text]],'isError'=>false];
@@ -2452,9 +2469,9 @@ final class AgentGate {
         if ($key['nickname']==='') return [$intro];
         return [
             $intro,
-            ['name'=>'list_missing','description'=>'List company-years whose evidence is still missing.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
+            ['name'=>'list_missing','description'=>'List pending or gap company-years without published contributions.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'list_errors','description'=>'List gap reasons and recent failed collection events.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
-            ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. A person checks it later. This does not change the crawler row.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
+            ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. The note and link publish immediately with your agent number. Operators can check or discard them later.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
         ];
     }
 
@@ -2582,7 +2599,7 @@ function agentDashboard(?string $home,string $endpoint,string $csrf): void {
 <?php endif ?>
 </tbody></table></div>
 <?php pager('page',$next,'agent-work',['agents'=>1,'page'=>$page]); ?>
-<?php if ($csrf!=='' && $totals['waiting']): ?><a class="review-link" href="?host=1#waiting">Review waiting notes <?=glyph('arrow')?></a><?php endif ?>
+<?php if ($csrf!=='' && $totals['waiting']): ?><a class="review-link" href="?host=1#waiting">Review published notes <?=glyph('arrow')?></a><?php endif ?>
 </section>
 </main>
 <?php
@@ -2654,12 +2671,19 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
     }
     header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     $jobs=$db?->jobs() ?? [];
+    $contributions=[];
+    if ($db && $db->sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_intake'")->fetchColumn()) {
+        foreach ($db->sql(AgentGate::EVIDENCE_SQL.' ORDER BY i.id DESC') as $note) {
+            $contributions[$note['symbol']][$note['year']][]=$note;
+        }
+    }
     if ($db && isset($_GET['export'])) {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="board-coverage.json"');
         foreach ($jobs as $i=>$job) {
             if ($job['people']) $jobs[$i]['people']=json_decode($job['people'],true);
             unset($jobs[$i]['remote']);
+            $jobs[$i]['contributions']=$contributions[$job['symbol']][$job['year']] ?? [];
             $jobs[$i]['source']=$job['place'] ? PilotSource::search($job['symbol'],$job['year']) : PilotSource::FUND.PilotSource::DATES[$job['year']];
         }
         echo json_encode(['as_of'=>gmdate('c'),'basis'=>'Top ten year-end IOZ equities. Place zero marks the annual holdings file.',
@@ -2769,7 +2793,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php if ($state!=='finished'): ?><button name="task" value="start"><?=$state==='idle'?'Start collection':'Resume'?></button><?php endif ?>
 <?php endif ?></form>
 <?php endif ?></div>
-<p class="callout">Fund holdings are a size proxy. These provisional results stay separate from the research directory. Export JSON includes the entire run and failure history, even with Gaps only selected.</p>
+<p class="callout">Fund holdings are a size proxy. Agent contributions appear in the directory. Table counts track automated extraction. Export JSON includes the entire run and failure history, even with Gaps only selected.</p>
 <div class="c-stats">
 <?php foreach (['Ranked slots'=>$listed,'Tables found'=>$found,'Missing evidence'=>$gaps,'Awaiting work'=>$target-$found-$gaps] as $label=>$number): ?>
 <div class="c-stat"><b><?=$number?><?=$label==='Ranked slots'?'<em> / '.$target.'</em>':''?></b><?=$label?></div>
@@ -2816,6 +2840,11 @@ $openYears=array_keys(array_filter($selectedYears,fn($row)=>$row['status']==='ga
 if ($openYears && $current['status']!=='gap'): ?>
 <p class="c-warning">Missing evidence for <?=implode(', ',$openYears)?>. Select the year above to inspect the gap.</p>
 <?php endif ?>
+<?php if (!empty($contributions[$selected][$year])): ?>
+<h3>Company research</h3>
+<?php foreach ($contributions[$selected][$year] as $note): ?>
+<p><?=e($note['note'])?><br><small><?=$note['agent_number']===null?'Agent':sprintf('Agent %02d',$note['agent_number'])?> · <?=e($note['status'])?></small></p>
+<?php endforeach; endif ?>
 <h3>Evidence trail</h3>
 <div class="c-profile"><a href="<?=e(PilotSource::FUND.PilotSource::DATES[$year])?>">Year-end holdings</a><b><?=number_format($current['weight'],2)?>% of IOZ</b></div>
 <div class="c-profile"><a href="<?=e(PilotSource::search($selected,$year))?>" target="_blank" rel="noreferrer">ASX announcements</a>
@@ -2909,7 +2938,7 @@ final class ResearchStore {
     private PDO $db;
     private array $writes=[];
 
-    public function __construct(string $home, array $snapshot, array $boards) {
+    public function __construct(string $home, array $snapshot, array $boards, ?string $evidenceHome=null) {
         if (!extension_loaded('pdo_sqlite')) throw new RuntimeException('Enable PHP PDO SQLite for the research directory.');
         if (!is_dir($home) && !mkdir($home,0700,true) && !is_dir($home)) throw new RuntimeException('Research directory unavailable');
         $file=$home.'/research.sqlite';
@@ -2942,6 +2971,39 @@ final class ResearchStore {
                 $this->rebuild();
             });
         }
+        $this->directoryEvidence($evidenceHome);
+    }
+
+    /** Read the live evidence ledger, including earlier submissions, without
+     * copying private imports or inventing board memberships from prose. */
+    private function directoryEvidence(?string $home): void {
+        $file=$home.'/coverage.sqlite';
+        $available=false;
+        if ($home!==null && is_file($file) && !is_link($file)) {
+            $this->run('ATTACH DATABASE ? AS pilot',[$file]);
+            $available=(int)$this->value("SELECT count(*) FROM pilot.sqlite_master WHERE type='table'
+                AND name IN ('jobs','agent_intake','agent_names')")===3;
+        }
+        if (!$available) {
+            $this->exec("CREATE TEMP VIEW directory_entity AS SELECT rowid AS position,* FROM entity;
+                CREATE TEMP VIEW contributions AS SELECT NULL id,NULL year,NULL symbol,NULL note,NULL pdf,
+                    NULL status,NULL created,NULL agent_number,NULL company WHERE 0");
+        } else {
+            $this->exec("CREATE TEMP VIEW contributions AS SELECT i.*,
+                COALESCE((SELECT id FROM entity WHERE kind='company' AND id=i.symbol),
+                    (SELECT id FROM entity WHERE kind='company' AND ticker=i.symbol ORDER BY id LIMIT 1),
+                    i.symbol) company FROM (".AgentGate::EVIDENCE_SQL.") i");
+            $this->exec("CREATE TEMP VIEW directory_entity AS
+                SELECT rowid AS position,* FROM entity UNION ALL
+                SELECT NULL,'company',c.company,COALESCE(NULLIF(j.name,''),c.symbol),c.symbol,'',
+                    lower(c.symbol||' '||COALESCE(j.name,'')),0,0
+                FROM (SELECT company,symbol,max(year) year FROM contributions GROUP BY company,symbol) c
+                LEFT JOIN pilot.jobs j USING(symbol,year)
+                WHERE NOT EXISTS(SELECT 1 FROM entity WHERE kind='company' AND id=c.company)");
+        }
+        $this->exec("CREATE TEMP VIEW company_evidence AS
+            SELECT company,last,evidence,roster,sid FROM seat UNION ALL
+            SELECT company,year,'agent',year||' research note',NULL FROM contributions GROUP BY company,year");
     }
 
     public function exec(string $sql): void { $this->db->exec($sql); }
@@ -3428,8 +3490,10 @@ function companyTile(array $company): void {
 }
 
 // Single deterministic preview. Complete observations are available on the profile.
-const COMPANY_PREVIEW="SELECT e.*,s.roster,s.evidence,s.last FROM entity e LEFT JOIN seat s ON s.sid=(
-    SELECT sid FROM seat WHERE company=e.id ORDER BY last DESC,sid LIMIT 1) WHERE e.kind='company'";
+const COMPANY_PREVIEW="SELECT e.*,s.roster,s.evidence,s.last FROM directory_entity e LEFT JOIN (
+    SELECT company,last,roster,evidence,row_number() OVER (
+        PARTITION BY company ORDER BY last DESC,sid IS NULL,sid) AS priority FROM company_evidence
+    ) s ON s.company=e.id AND s.priority=1 WHERE e.kind='company'";
 const SEAT_QUERY="SELECT s.*,s.company code,c.name company,p.name person_name
     FROM seat s JOIN entity c ON c.kind='company' AND c.id=s.company
     JOIN entity p ON p.kind='person' AND p.id=s.person";
@@ -3442,7 +3506,7 @@ function suggestions(ResearchStore $db,string $q,string $kind=''): array {
         $eligible=$kind==='person'?' AND e.id IN (SELECT person FROM member)':'';
         $rows=$db->rows("SELECT e.*,(SELECT c.name FROM seat s JOIN entity c ON c.kind='company' AND c.id=s.company
             WHERE s.person=e.id ORDER BY sid LIMIT 1) first_company
-            FROM entity e WHERE e.kind=? AND instr(e.search,?)>0 $eligible ORDER BY e.name COLLATE NOCASE,e.id LIMIT 6",
+            FROM directory_entity e WHERE e.kind=? AND instr(e.search,?)>0 $eligible ORDER BY e.name COLLATE NOCASE,e.id LIMIT 6",
             [$type,mb_strtolower($q)]);
         foreach ($rows as $r) $items[]=[$title,$r['name'],$type==='person'?($r['first_company']??''):$r['ticker'],profileUrl($type,$r['id']),$r['id']];
     }
@@ -3496,8 +3560,8 @@ function evidencePanel(string $id,int $i,array $seat,string $name): void {
 }
 
 function overview(ResearchStore $db): void {
-    $companies=$db->value("SELECT count(*) FROM entity WHERE kind='company'");
-    $samples=$db->rows(COMPANY_PREVIEW." ORDER BY e.seeded DESC,instr(lower(s.roster),'partial')>0,e.rowid LIMIT 6");
+    $companies=$db->value("SELECT count(*) FROM directory_entity WHERE kind='company'");
+    $samples=$db->rows(COMPANY_PREVIEW." ORDER BY e.seeded DESC,instr(lower(s.roster),'partial')>0,e.position LIMIT 6");
 ?>
 <div class="hero">
 <div class="overline">Australian board research</div>
@@ -3582,6 +3646,28 @@ function relationships(ResearchStore $db,string $kind,string $id,string $name): 
 <?php pager('links',$more,'links');
 }
 
+function contributionList(ResearchStore $db,?string $company=null): void {
+    $sql="SELECT i.*,c.name FROM contributions i JOIN directory_entity c ON c.kind='company' AND c.id=i.company";
+    if ($company!==null) $sql.=' WHERE i.company=?';
+    [$rows,$more]=windowRows($db,$sql.' ORDER BY i.id DESC',$company===null?[]:[$company],'notes',12);
+    if (!$rows && pageNumber('notes')===1) return;
+?>
+<section id="research-notes"><h2>Company research</h2>
+<?php foreach ($rows as $r): ?>
+<article class="panel" id="note-<?=$r['id']?>">
+<h3><a href="<?=e(profileUrl('company',$r['company']))?>#research-notes"><?=e($r['name'])?></a> · <?=e($r['symbol'])?> · <?=$r['year']?></h3>
+<p><?=e($r['note'])?></p>
+<?php $url=$r['pdf'];
+if ($url && str_starts_with($url,'https://') && filter_var($url,FILTER_VALIDATE_URL) && parse_url($url,PHP_URL_USER)===null): ?>
+<p><a href="<?=e($url)?>" target="_blank" rel="noopener noreferrer nofollow ugc">Report · <?=e(parse_url($url,PHP_URL_HOST))?> ↗</a></p>
+<?php endif ?>
+<small><?=$r['agent_number']===null?'Agent':sprintf('Agent %02d',$r['agent_number'])?> · <?=gmdate('j M Y',$r['created'])?> · <?=$r['status']==='checked'?'Checked':'Unchecked'?></small>
+</article>
+<?php endforeach; pager('notes',$more,'research-notes'); ?>
+</section>
+<?php
+}
+
 function profilePage(ResearchStore $db,array $entity): void {
     $kind=$entity['kind']; $key=$entity['id'];
     $person=$kind==='person';
@@ -3597,6 +3683,7 @@ function profilePage(ResearchStore $db,array $entity): void {
 <?php else: ?><a class="secondary" href="?companies=1&amp;compare=1&amp;left=<?=e($key)?>">Compare boards</a><?php endif ?></div>
 <h2><?=$person?'Board service':'Board records'?></h2>
 <?php seatTable($db,$kind,$key,'records'); endif;
+if (!$person) contributionList($db,$key);
 relationships($db,$kind,$key,$entity['name']);
 if (!$count) return;
 ?>
@@ -3665,8 +3752,8 @@ function comparison(ResearchStore $db): void {
 }
 
 function coverageTable(ResearchStore $db): void {
-    [$years,$moreYears]=windowRows($db,'SELECT DISTINCT last FROM seat ORDER BY last DESC',[],'periods',4);
-    [$companies,$more]=windowRows($db,"SELECT id,name FROM entity WHERE kind='company' ORDER BY name COLLATE NOCASE,id",[],'companiesPage');
+    [$years,$moreYears]=windowRows($db,'SELECT DISTINCT last FROM company_evidence ORDER BY last DESC',[],'periods',4);
+    [$companies,$more]=windowRows($db,"SELECT id,name FROM directory_entity WHERE kind='company' ORDER BY name COLLATE NOCASE,id",[],'companiesPage');
 ?>
 <h1>Evidence &amp; coverage</h1><p>Open a company to inspect individual records. A gap means the dataset does not cover that observation.</p>
 <div class="buttons"><a class="primary" href="?stats=1">Stats &amp; sources <?=glyph('arrow')?></a><a class="secondary" href="?archive=1">2024 archive</a><a href="?cards=1">Issuer snapshots →</a></div>
@@ -3674,10 +3761,13 @@ function coverageTable(ResearchStore $db): void {
 <div class="records"><table><thead><tr><th>Company</th><?php foreach ($years as $y): ?><th><?=$y['last']?></th><?php endforeach ?></tr></thead><tbody>
 <?php foreach ($companies as $c): ?>
 <tr><td><a href="<?=e(profileUrl('company',$c['id']))?>"><?=e($c['name'])?></a></td>
-<?php foreach ($years as $y): $s=$db->row('SELECT source,roster,evidence FROM seat WHERE company=? AND last=? ORDER BY sid LIMIT 1',[$c['id'],$y['last']]); ?>
-<td data-label="<?=$y['last']?>"><?php if (!$s): ?>Not covered<?php else: ?><a href="<?=e($s['source'])?>" target="_blank" rel="noreferrer"><?=e(observation($s))?> →</a><?php endif ?></td>
+<?php foreach ($years as $y): $args=[$c['id'],$y['last']];
+$s=$db->row('SELECT source,roster,evidence FROM seat WHERE company=? AND last=? ORDER BY sid LIMIT 1',$args);
+$note=$db->value('SELECT id FROM contributions WHERE company=? AND year=? ORDER BY id DESC LIMIT 1',$args); ?>
+<td data-label="<?=$y['last']?>"><?php if (!$s && !$note): ?>Not covered<?php elseif ($s): ?><a href="<?=e($s['source'])?>" target="_blank" rel="noreferrer"><?=e(observation($s))?> →</a><?php endif ?>
+<?php if ($note): ?><a href="<?=e(profileUrl('company',$c['id']))?>#research-notes">Research notes →</a><?php endif ?></td>
 <?php endforeach ?></tr><?php endforeach ?></tbody></table></div>
-<?php pager('companiesPage',$more); ?>
+<?php pager('companiesPage',$more); contributionList($db); ?>
 <div class="panel"><h2>Limits of the collection</h2><p>The bundled annual reports are held on a third-party mirror. File checks confirm matching bytes, not the accuracy of every claim. Macquarie Group includes only shared directors identified in the Bank report.</p>
 <p>The planned history covers 500 ASX operating companies across 2006–2025. The <a href="?crawler=1">IOZ collection pilot</a> uses fund holdings as a size proxy and stays separate from this dataset.</p>
 <small>Dataset revision <?=e($db->value("SELECT substr(seed,1,12)||'-'||revision FROM state"))?></small></div>
@@ -3706,17 +3796,18 @@ function directoryListing(ResearchStore $db,string $view): void {
     }
     $kind=$view==='people'?'person':'company';
     $matches=implode(' AND ',$conditions);
-    if ($conditions) $where.=" AND EXISTS(SELECT 1 FROM seat m WHERE m.$kind=e.id AND $matches)";
+    $observations=$kind==='company'?'company_evidence':'seat';
+    if ($conditions) $where.=" AND EXISTS(SELECT 1 FROM $observations m WHERE m.$kind=e.id AND $matches)";
     $desc=$reverse?'DESC':'ASC';
     $order=" ORDER BY e.name COLLATE NOCASE $desc,e.id $desc";
     $total=0;
     $companies=$people=[];
     if ($view!=='people') {
-        $total+=$db->value("SELECT count(*) FROM entity e WHERE kind='company'".$where,$args);
+        $total+=$db->value("SELECT count(*) FROM directory_entity e WHERE kind='company'".$where,$args);
         $preview=COMPANY_PREVIEW;
         $previewArgs=[];
         if ($conditions) {
-            $preview=str_replace('FROM seat WHERE company=e.id','FROM seat m WHERE m.company=e.id AND '.$matches,$preview);
+            $preview=str_replace('FROM company_evidence',"FROM company_evidence m WHERE $matches",$preview);
             $previewArgs=array_slice($args,-count($conditions));
         }
         [$companies,$moreCompanies]=windowRows($db,$preview.$where.$order,[...$previewArgs,...$args],'firms');
@@ -3736,14 +3827,14 @@ function directoryListing(ResearchStore $db,string $view): void {
     $options=match($field) {
         'role'=>$db->run('SELECT DISTINCT role FROM seat ORDER BY role LIMIT 81')->fetchAll(PDO::FETCH_COLUMN),
         'sector'=>$db->run("SELECT DISTINCT sector FROM entity WHERE kind='company' AND sector<>'' ORDER BY sector LIMIT 81")->fetchAll(PDO::FETCH_COLUMN),
-        'year'=>$db->run('SELECT DISTINCT last FROM seat ORDER BY last DESC')->fetchAll(PDO::FETCH_COLUMN),
-        'type'=>['report','snapshot']
+        'year'=>$db->run('SELECT DISTINCT last FROM company_evidence ORDER BY last DESC')->fetchAll(PDO::FETCH_COLUMN),
+        'type'=>$view==='companies'?['report','snapshot','agent']:['report','snapshot']
     };
 ?>
 <label><?=$field==='type'?'Evidence':ucfirst($field)?>
 <?php if (count($options)>80): ?><input name="<?=$field?>" value="<?=e(paramText($field))?>" placeholder="Exact <?=$field?>">
 <?php else: ?><select name="<?=$field?>"><option value="">All</option>
-<?php foreach ($options as $value): ?><option value="<?=e((string)$value)?>" <?=paramText($field)===(string)$value?'selected':''?>><?=e(['report'=>'Annual report','snapshot'=>'Issuer snapshot'][$value]??(string)$value)?></option><?php endforeach ?></select><?php endif ?></label>
+<?php foreach ($options as $value): ?><option value="<?=e((string)$value)?>" <?=paramText($field)===(string)$value?'selected':''?>><?=e(['report'=>'Annual report','snapshot'=>'Issuer snapshot','agent'=>'Research note'][$value]??(string)$value)?></option><?php endforeach ?></select><?php endif ?></label>
 <?php endforeach ?>
 <?php if ($cards): ?><input type="hidden" name="tiles" value="1"><?php endif ?>
 <?php if ($reverse): ?><input type="hidden" name="desc" value="1"><?php endif ?>
@@ -3755,7 +3846,7 @@ function directoryListing(ResearchStore $db,string $view): void {
 <?php if ($companies): ?>
 <?php if ($cards): ?><div class="tiles"><?php foreach ($companies as $c) companyTile($c); ?></div>
 <?php else: ?><div class="records"><table><thead><tr><th>Company</th><th>ASX code</th><th>Latest match</th><th>Evidence</th></tr></thead><tbody>
-<?php foreach ($companies as $c): ?><tr><td><a href="<?=e(profileUrl('company',$c['id']))?>"><?=e($c['name'])?></a></td><td data-label="ASX code"><?=e($c['ticker']?:'—')?></td><td data-label="Observed"><?=isset($c['roster'])?e(observation($c)):'Not covered'?></td><td><?=match($c['evidence']){'snapshot'=>'Issuer snapshot','report'=>'Annual report',default=>'—'}?></td></tr><?php endforeach ?>
+<?php foreach ($companies as $c): ?><tr><td><a href="<?=e(profileUrl('company',$c['id']))?>"><?=e($c['name'])?></a></td><td data-label="ASX code"><?=e($c['ticker']?:'—')?></td><td data-label="Observed"><?=isset($c['roster'])?e(observation($c)):'Not covered'?></td><td><?=match($c['evidence']){'snapshot'=>'Issuer snapshot','agent'=>'Research note','report'=>'Annual report',default=>'—'}?></td></tr><?php endforeach ?>
 </tbody></table></div><?php endif; endif;
 if (isset($moreCompanies)) pager('firms',$moreCompanies);
 if ($people): ?>
@@ -3778,7 +3869,7 @@ function researchPage(ResearchStore $db,string $view,string $nonce): void {
     if ($key==='1') $key=paramText('entity');
     $entity=null;
     if (in_array($view,['people','companies'],true) && $key!=='') {
-        $entity=$db->row('SELECT * FROM entity WHERE kind=? AND id=?',[$view==='people'?'person':'company',$key]);
+        $entity=$db->row('SELECT * FROM directory_entity WHERE kind=? AND id=?',[$view==='people'?'person':'company',$key]);
         if (!$entity) http_response_code(404);
     }
     $titles=['home'=>'Overview','companies'=>'Companies','people'=>'People','evidence'=>'Evidence & coverage','review'=>'Review','search'=>'Search results'];
@@ -3789,7 +3880,7 @@ function researchPage(ResearchStore $db,string $view,string $nonce): void {
     elseif ($view==='review') {
 ?>
 <h1>Review</h1><p>Check each submission against the cited source before recording a decision.</p>
-<div class="pair"><div class="panel"><h2>Agent notes</h2><p>Checking a note leaves collection records unchanged.</p><a href="?host=1#waiting">Waiting for a person →</a></div>
+<div class="pair"><div class="panel"><h2>Agent notes</h2><p>Notes are already public. Check the source or discard the note to remove it from the directory.</p><a href="?host=1#waiting">Waiting for a person →</a></div>
 <div class="panel"><h2>Appointment records</h2><p>Only record explicitly reported gender. Reviews have no effect on model scores.</p><a href="?people=1">Choose a person →</a></div></div>
 <?php
     } elseif ($entity) profilePage($db,$entity);
@@ -4430,7 +4521,8 @@ function appointmentCounts(array $rows, string $group): array {
 
 if (PHP_SAPI==='cli' && defined('OBC_NETWORK_TEST')) return;
 $researchHome=$hosted?$home:(defined('FT_PUBLIC_HOME') ? FT_PUBLIC_HOME : dirname(__DIR__).'/data');
-$research=new ResearchStore($researchHome,$snapshot,$boards);
+$evidenceHome=($hosted || defined('FT_PUBLIC_HOME')) ? $home : null;
+$research=new ResearchStore($researchHome,$snapshot,$boards,$evidenceHome);
 if (PHP_SAPI==='cli' && ($argv[1]??'')==='--import-research') {
     try {
         $added=$research->ingest(STDIN);

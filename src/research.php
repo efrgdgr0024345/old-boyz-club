@@ -60,8 +60,10 @@ function companyTile(array $company): void {
 }
 
 // Single deterministic preview. Complete observations are available on the profile.
-const COMPANY_PREVIEW="SELECT e.*,s.roster,s.evidence,s.last FROM entity e LEFT JOIN seat s ON s.sid=(
-    SELECT sid FROM seat WHERE company=e.id ORDER BY last DESC,sid LIMIT 1) WHERE e.kind='company'";
+const COMPANY_PREVIEW="SELECT e.*,s.roster,s.evidence,s.last FROM directory_entity e LEFT JOIN (
+    SELECT company,last,roster,evidence,row_number() OVER (
+        PARTITION BY company ORDER BY last DESC,sid IS NULL,sid) AS priority FROM company_evidence
+    ) s ON s.company=e.id AND s.priority=1 WHERE e.kind='company'";
 const SEAT_QUERY="SELECT s.*,s.company code,c.name company,p.name person_name
     FROM seat s JOIN entity c ON c.kind='company' AND c.id=s.company
     JOIN entity p ON p.kind='person' AND p.id=s.person";
@@ -74,7 +76,7 @@ function suggestions(ResearchStore $db,string $q,string $kind=''): array {
         $eligible=$kind==='person'?' AND e.id IN (SELECT person FROM member)':'';
         $rows=$db->rows("SELECT e.*,(SELECT c.name FROM seat s JOIN entity c ON c.kind='company' AND c.id=s.company
             WHERE s.person=e.id ORDER BY sid LIMIT 1) first_company
-            FROM entity e WHERE e.kind=? AND instr(e.search,?)>0 $eligible ORDER BY e.name COLLATE NOCASE,e.id LIMIT 6",
+            FROM directory_entity e WHERE e.kind=? AND instr(e.search,?)>0 $eligible ORDER BY e.name COLLATE NOCASE,e.id LIMIT 6",
             [$type,mb_strtolower($q)]);
         foreach ($rows as $r) $items[]=[$title,$r['name'],$type==='person'?($r['first_company']??''):$r['ticker'],profileUrl($type,$r['id']),$r['id']];
     }
@@ -128,8 +130,8 @@ function evidencePanel(string $id,int $i,array $seat,string $name): void {
 }
 
 function overview(ResearchStore $db): void {
-    $companies=$db->value("SELECT count(*) FROM entity WHERE kind='company'");
-    $samples=$db->rows(COMPANY_PREVIEW." ORDER BY e.seeded DESC,instr(lower(s.roster),'partial')>0,e.rowid LIMIT 6");
+    $companies=$db->value("SELECT count(*) FROM directory_entity WHERE kind='company'");
+    $samples=$db->rows(COMPANY_PREVIEW." ORDER BY e.seeded DESC,instr(lower(s.roster),'partial')>0,e.position LIMIT 6");
 ?>
 <div class="hero">
 <div class="overline">Australian board research</div>
@@ -214,6 +216,28 @@ function relationships(ResearchStore $db,string $kind,string $id,string $name): 
 <?php pager('links',$more,'links');
 }
 
+function contributionList(ResearchStore $db,?string $company=null): void {
+    $sql="SELECT i.*,c.name FROM contributions i JOIN directory_entity c ON c.kind='company' AND c.id=i.company";
+    if ($company!==null) $sql.=' WHERE i.company=?';
+    [$rows,$more]=windowRows($db,$sql.' ORDER BY i.id DESC',$company===null?[]:[$company],'notes',12);
+    if (!$rows && pageNumber('notes')===1) return;
+?>
+<section id="research-notes"><h2>Company research</h2>
+<?php foreach ($rows as $r): ?>
+<article class="panel" id="note-<?=$r['id']?>">
+<h3><a href="<?=e(profileUrl('company',$r['company']))?>#research-notes"><?=e($r['name'])?></a> · <?=e($r['symbol'])?> · <?=$r['year']?></h3>
+<p><?=e($r['note'])?></p>
+<?php $url=$r['pdf'];
+if ($url && str_starts_with($url,'https://') && filter_var($url,FILTER_VALIDATE_URL) && parse_url($url,PHP_URL_USER)===null): ?>
+<p><a href="<?=e($url)?>" target="_blank" rel="noopener noreferrer nofollow ugc">Report · <?=e(parse_url($url,PHP_URL_HOST))?> ↗</a></p>
+<?php endif ?>
+<small><?=$r['agent_number']===null?'Agent':sprintf('Agent %02d',$r['agent_number'])?> · <?=gmdate('j M Y',$r['created'])?> · <?=$r['status']==='checked'?'Checked':'Unchecked'?></small>
+</article>
+<?php endforeach; pager('notes',$more,'research-notes'); ?>
+</section>
+<?php
+}
+
 function profilePage(ResearchStore $db,array $entity): void {
     $kind=$entity['kind']; $key=$entity['id'];
     $person=$kind==='person';
@@ -229,6 +253,7 @@ function profilePage(ResearchStore $db,array $entity): void {
 <?php else: ?><a class="secondary" href="?companies=1&amp;compare=1&amp;left=<?=e($key)?>">Compare boards</a><?php endif ?></div>
 <h2><?=$person?'Board service':'Board records'?></h2>
 <?php seatTable($db,$kind,$key,'records'); endif;
+if (!$person) contributionList($db,$key);
 relationships($db,$kind,$key,$entity['name']);
 if (!$count) return;
 ?>
@@ -297,8 +322,8 @@ function comparison(ResearchStore $db): void {
 }
 
 function coverageTable(ResearchStore $db): void {
-    [$years,$moreYears]=windowRows($db,'SELECT DISTINCT last FROM seat ORDER BY last DESC',[],'periods',4);
-    [$companies,$more]=windowRows($db,"SELECT id,name FROM entity WHERE kind='company' ORDER BY name COLLATE NOCASE,id",[],'companiesPage');
+    [$years,$moreYears]=windowRows($db,'SELECT DISTINCT last FROM company_evidence ORDER BY last DESC',[],'periods',4);
+    [$companies,$more]=windowRows($db,"SELECT id,name FROM directory_entity WHERE kind='company' ORDER BY name COLLATE NOCASE,id",[],'companiesPage');
 ?>
 <h1>Evidence &amp; coverage</h1><p>Open a company to inspect individual records. A gap means the dataset does not cover that observation.</p>
 <div class="buttons"><a class="primary" href="?stats=1">Stats &amp; sources <?=glyph('arrow')?></a><a class="secondary" href="?archive=1">2024 archive</a><a href="?cards=1">Issuer snapshots →</a></div>
@@ -306,10 +331,13 @@ function coverageTable(ResearchStore $db): void {
 <div class="records"><table><thead><tr><th>Company</th><?php foreach ($years as $y): ?><th><?=$y['last']?></th><?php endforeach ?></tr></thead><tbody>
 <?php foreach ($companies as $c): ?>
 <tr><td><a href="<?=e(profileUrl('company',$c['id']))?>"><?=e($c['name'])?></a></td>
-<?php foreach ($years as $y): $s=$db->row('SELECT source,roster,evidence FROM seat WHERE company=? AND last=? ORDER BY sid LIMIT 1',[$c['id'],$y['last']]); ?>
-<td data-label="<?=$y['last']?>"><?php if (!$s): ?>Not covered<?php else: ?><a href="<?=e($s['source'])?>" target="_blank" rel="noreferrer"><?=e(observation($s))?> →</a><?php endif ?></td>
+<?php foreach ($years as $y): $args=[$c['id'],$y['last']];
+$s=$db->row('SELECT source,roster,evidence FROM seat WHERE company=? AND last=? ORDER BY sid LIMIT 1',$args);
+$note=$db->value('SELECT id FROM contributions WHERE company=? AND year=? ORDER BY id DESC LIMIT 1',$args); ?>
+<td data-label="<?=$y['last']?>"><?php if (!$s && !$note): ?>Not covered<?php elseif ($s): ?><a href="<?=e($s['source'])?>" target="_blank" rel="noreferrer"><?=e(observation($s))?> →</a><?php endif ?>
+<?php if ($note): ?><a href="<?=e(profileUrl('company',$c['id']))?>#research-notes">Research notes →</a><?php endif ?></td>
 <?php endforeach ?></tr><?php endforeach ?></tbody></table></div>
-<?php pager('companiesPage',$more); ?>
+<?php pager('companiesPage',$more); contributionList($db); ?>
 <div class="panel"><h2>Limits of the collection</h2><p>The bundled annual reports are held on a third-party mirror. File checks confirm matching bytes, not the accuracy of every claim. Macquarie Group includes only shared directors identified in the Bank report.</p>
 <p>The planned history covers 500 ASX operating companies across 2006–2025. The <a href="?crawler=1">IOZ collection pilot</a> uses fund holdings as a size proxy and stays separate from this dataset.</p>
 <small>Dataset revision <?=e($db->value("SELECT substr(seed,1,12)||'-'||revision FROM state"))?></small></div>
@@ -338,17 +366,18 @@ function directoryListing(ResearchStore $db,string $view): void {
     }
     $kind=$view==='people'?'person':'company';
     $matches=implode(' AND ',$conditions);
-    if ($conditions) $where.=" AND EXISTS(SELECT 1 FROM seat m WHERE m.$kind=e.id AND $matches)";
+    $observations=$kind==='company'?'company_evidence':'seat';
+    if ($conditions) $where.=" AND EXISTS(SELECT 1 FROM $observations m WHERE m.$kind=e.id AND $matches)";
     $desc=$reverse?'DESC':'ASC';
     $order=" ORDER BY e.name COLLATE NOCASE $desc,e.id $desc";
     $total=0;
     $companies=$people=[];
     if ($view!=='people') {
-        $total+=$db->value("SELECT count(*) FROM entity e WHERE kind='company'".$where,$args);
+        $total+=$db->value("SELECT count(*) FROM directory_entity e WHERE kind='company'".$where,$args);
         $preview=COMPANY_PREVIEW;
         $previewArgs=[];
         if ($conditions) {
-            $preview=str_replace('FROM seat WHERE company=e.id','FROM seat m WHERE m.company=e.id AND '.$matches,$preview);
+            $preview=str_replace('FROM company_evidence',"FROM company_evidence m WHERE $matches",$preview);
             $previewArgs=array_slice($args,-count($conditions));
         }
         [$companies,$moreCompanies]=windowRows($db,$preview.$where.$order,[...$previewArgs,...$args],'firms');
@@ -368,14 +397,14 @@ function directoryListing(ResearchStore $db,string $view): void {
     $options=match($field) {
         'role'=>$db->run('SELECT DISTINCT role FROM seat ORDER BY role LIMIT 81')->fetchAll(PDO::FETCH_COLUMN),
         'sector'=>$db->run("SELECT DISTINCT sector FROM entity WHERE kind='company' AND sector<>'' ORDER BY sector LIMIT 81")->fetchAll(PDO::FETCH_COLUMN),
-        'year'=>$db->run('SELECT DISTINCT last FROM seat ORDER BY last DESC')->fetchAll(PDO::FETCH_COLUMN),
-        'type'=>['report','snapshot']
+        'year'=>$db->run('SELECT DISTINCT last FROM company_evidence ORDER BY last DESC')->fetchAll(PDO::FETCH_COLUMN),
+        'type'=>$view==='companies'?['report','snapshot','agent']:['report','snapshot']
     };
 ?>
 <label><?=$field==='type'?'Evidence':ucfirst($field)?>
 <?php if (count($options)>80): ?><input name="<?=$field?>" value="<?=e(paramText($field))?>" placeholder="Exact <?=$field?>">
 <?php else: ?><select name="<?=$field?>"><option value="">All</option>
-<?php foreach ($options as $value): ?><option value="<?=e((string)$value)?>" <?=paramText($field)===(string)$value?'selected':''?>><?=e(['report'=>'Annual report','snapshot'=>'Issuer snapshot'][$value]??(string)$value)?></option><?php endforeach ?></select><?php endif ?></label>
+<?php foreach ($options as $value): ?><option value="<?=e((string)$value)?>" <?=paramText($field)===(string)$value?'selected':''?>><?=e(['report'=>'Annual report','snapshot'=>'Issuer snapshot','agent'=>'Research note'][$value]??(string)$value)?></option><?php endforeach ?></select><?php endif ?></label>
 <?php endforeach ?>
 <?php if ($cards): ?><input type="hidden" name="tiles" value="1"><?php endif ?>
 <?php if ($reverse): ?><input type="hidden" name="desc" value="1"><?php endif ?>
@@ -387,7 +416,7 @@ function directoryListing(ResearchStore $db,string $view): void {
 <?php if ($companies): ?>
 <?php if ($cards): ?><div class="tiles"><?php foreach ($companies as $c) companyTile($c); ?></div>
 <?php else: ?><div class="records"><table><thead><tr><th>Company</th><th>ASX code</th><th>Latest match</th><th>Evidence</th></tr></thead><tbody>
-<?php foreach ($companies as $c): ?><tr><td><a href="<?=e(profileUrl('company',$c['id']))?>"><?=e($c['name'])?></a></td><td data-label="ASX code"><?=e($c['ticker']?:'—')?></td><td data-label="Observed"><?=isset($c['roster'])?e(observation($c)):'Not covered'?></td><td><?=match($c['evidence']){'snapshot'=>'Issuer snapshot','report'=>'Annual report',default=>'—'}?></td></tr><?php endforeach ?>
+<?php foreach ($companies as $c): ?><tr><td><a href="<?=e(profileUrl('company',$c['id']))?>"><?=e($c['name'])?></a></td><td data-label="ASX code"><?=e($c['ticker']?:'—')?></td><td data-label="Observed"><?=isset($c['roster'])?e(observation($c)):'Not covered'?></td><td><?=match($c['evidence']){'snapshot'=>'Issuer snapshot','agent'=>'Research note','report'=>'Annual report',default=>'—'}?></td></tr><?php endforeach ?>
 </tbody></table></div><?php endif; endif;
 if (isset($moreCompanies)) pager('firms',$moreCompanies);
 if ($people): ?>
@@ -410,7 +439,7 @@ function researchPage(ResearchStore $db,string $view,string $nonce): void {
     if ($key==='1') $key=paramText('entity');
     $entity=null;
     if (in_array($view,['people','companies'],true) && $key!=='') {
-        $entity=$db->row('SELECT * FROM entity WHERE kind=? AND id=?',[$view==='people'?'person':'company',$key]);
+        $entity=$db->row('SELECT * FROM directory_entity WHERE kind=? AND id=?',[$view==='people'?'person':'company',$key]);
         if (!$entity) http_response_code(404);
     }
     $titles=['home'=>'Overview','companies'=>'Companies','people'=>'People','evidence'=>'Evidence & coverage','review'=>'Review','search'=>'Search results'];
@@ -421,7 +450,7 @@ function researchPage(ResearchStore $db,string $view,string $nonce): void {
     elseif ($view==='review') {
 ?>
 <h1>Review</h1><p>Check each submission against the cited source before recording a decision.</p>
-<div class="pair"><div class="panel"><h2>Agent notes</h2><p>Checking a note leaves collection records unchanged.</p><a href="?host=1#waiting">Waiting for a person →</a></div>
+<div class="pair"><div class="panel"><h2>Agent notes</h2><p>Notes are already public. Check the source or discard the note to remove it from the directory.</p><a href="?host=1#waiting">Waiting for a person →</a></div>
 <div class="panel"><h2>Appointment records</h2><p>Only record explicitly reported gender. Reviews have no effect on model scores.</p><a href="?people=1">Choose a person →</a></div></div>
 <?php
     } elseif ($entity) profilePage($db,$entity);

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -252,6 +253,22 @@ with tempfile.TemporaryDirectory() as tmp:
         tools = rpc('tools/list',bearer=bearer)['result']['tools']
         assert 'list_missing' in [t['name'] for t in tools]
         assert rpc('tools/call',dict(name='list_missing'),bearer)['result']['isError'] is False
+        # A contribution creates a searchable company even before structured seats exist.
+        with sqlite3.connect(next(root.glob('.obc-*/coverage.sqlite'))) as db:
+            db.execute("INSERT INTO jobs(year,place,symbol,name,stage,status) VALUES(2025,1,'WBC','Westpac','search','pending')")
+        db.close()
+        submit = dict(name='insert_for_review', arguments=dict(year=2025, symbol='WBC',
+            note='Board attendance <sample>', pdf='https://example.org/report.pdf#page=67'))
+        def file_note():
+            return json.loads(rpc('tools/call',submit,bearer)['result']['content'][0]['text'])
+        note = file_note()
+        assert note['published'] and file_note()['id']==note['id']
+        assert 'WBC' not in rpc('tools/call',dict(name='list_missing'),bearer)['result']['content'][0]['text']
+        assert 'Board attendance &lt;sample&gt;' in request('?companies=WBC')
+        export=json.loads(request('?crawler=1&export=1'))
+        work=next(j for j in export['jobs'] if j['symbol']=='WBC')
+        assert work['status']=='pending' and len(work['contributions'])==1
+        assert work['contributions'][0]['agent_number']==1
         activity = request('?agents=1')
         assert 'Agent 01' in activity and 'Awaiting review' in activity
         for hidden in [bearer,identity['key_id'],'Payroll Ned','private-model','backstory','nickname','signup','Bearer']:
@@ -284,6 +301,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'Extra Director' not in request('?agents=1&suggest=1&q=Extra')
         assert 'Enter your PIN' in request('?agents=1',access='stop',csrf=csrf)
         assert 'Agent 01' not in request('?agents=1')
+        published=request('?companies=WBC')
+        assert published.count('Board attendance &lt;sample&gt;')==1 and 'Agent 01' in published
+        assert 'report.pdf#page=67' in published and 'Unchecked' in published
+        assert not any(secret in published for secret in [bearer,identity['key_id'],'Payroll Ned','private-model'])
+        assert 'Westpac' in request('?suggest=1&q=WBC')
+        assert 'Westpac' in request('?companies=1&type=agent&year=2025')
+        assert 'Westpac' in request('?q=Westpac')
+        assert 'Board attendance &lt;sample&gt;' in request('?evidence=1')
+        assert 'Enter your PIN' in request('?host=1',review_agent='1',note_id=note['id'],decision='discard')
         rpc('initialize',bearer=bearer)
         overview = request()
         assert 'Financial Ties' in overview and 'BlueScope Steel' in overview
@@ -297,6 +323,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'Enter your PIN' in request(refresh='invalid')
         assert 'Computershare' in request(pin_action='login', pin_csrf=token(request('?crawler=1')), pin=pin)
 
+        submit['arguments']['note']='Withdraw this entry'
+        other=file_note()
+        with sqlite3.connect(next(root.glob('.obc-*/coverage.sqlite'))) as db:
+            db.execute("UPDATE agent_intake SET status='discarded' WHERE id=?", (other['id'],))
+            db.execute("UPDATE agent_intake SET status='checked' WHERE id=?", (note['id'],))
+        db.close()
+        changed=request('?companies=WBC')
+        assert 'Withdraw this entry' not in changed and 'Checked' in changed and 'Board attendance &lt;sample&gt;' in changed
+        print('PASS immediate public evidence, privacy, search, export, review and withdrawal')
         print('PASS PIN, installation, corrupt loader rejection, self-update, current release and re-login')
     finally:
         server.terminate()

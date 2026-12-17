@@ -65,12 +65,19 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
     }
     header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     $jobs=$db?->jobs() ?? [];
+    $contributions=[];
+    if ($db && $db->sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_intake'")->fetchColumn()) {
+        foreach ($db->sql(AgentGate::EVIDENCE_SQL.' ORDER BY i.id DESC') as $note) {
+            $contributions[$note['symbol']][$note['year']][]=$note;
+        }
+    }
     if ($db && isset($_GET['export'])) {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="board-coverage.json"');
         foreach ($jobs as $i=>$job) {
             if ($job['people']) $jobs[$i]['people']=json_decode($job['people'],true);
             unset($jobs[$i]['remote']);
+            $jobs[$i]['contributions']=$contributions[$job['symbol']][$job['year']] ?? [];
             $jobs[$i]['source']=$job['place'] ? PilotSource::search($job['symbol'],$job['year']) : PilotSource::FUND.PilotSource::DATES[$job['year']];
         }
         echo json_encode(['as_of'=>gmdate('c'),'basis'=>'Top ten year-end IOZ equities. Place zero marks the annual holdings file.',
@@ -180,7 +187,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php if ($state!=='finished'): ?><button name="task" value="start"><?=$state==='idle'?'Start collection':'Resume'?></button><?php endif ?>
 <?php endif ?></form>
 <?php endif ?></div>
-<p class="callout">Fund holdings are a size proxy. These provisional results stay separate from the research directory. Export JSON includes the entire run and failure history, even with Gaps only selected.</p>
+<p class="callout">Fund holdings are a size proxy. Agent contributions appear in the directory. Table counts track automated extraction. Export JSON includes the entire run and failure history, even with Gaps only selected.</p>
 <div class="c-stats">
 <?php foreach (['Ranked slots'=>$listed,'Tables found'=>$found,'Missing evidence'=>$gaps,'Awaiting work'=>$target-$found-$gaps] as $label=>$number): ?>
 <div class="c-stat"><b><?=$number?><?=$label==='Ranked slots'?'<em> / '.$target.'</em>':''?></b><?=$label?></div>
@@ -227,6 +234,11 @@ $openYears=array_keys(array_filter($selectedYears,fn($row)=>$row['status']==='ga
 if ($openYears && $current['status']!=='gap'): ?>
 <p class="c-warning">Missing evidence for <?=implode(', ',$openYears)?>. Select the year above to inspect the gap.</p>
 <?php endif ?>
+<?php if (!empty($contributions[$selected][$year])): ?>
+<h3>Company research</h3>
+<?php foreach ($contributions[$selected][$year] as $note): ?>
+<p><?=e($note['note'])?><br><small><?=$note['agent_number']===null?'Agent':sprintf('Agent %02d',$note['agent_number'])?> · <?=e($note['status'])?></small></p>
+<?php endforeach; endif ?>
 <h3>Evidence trail</h3>
 <div class="c-profile"><a href="<?=e(PilotSource::FUND.PilotSource::DATES[$year])?>">Year-end holdings</a><b><?=number_format($current['weight'],2)?>% of IOZ</b></div>
 <div class="c-profile"><a href="<?=e(PilotSource::search($selected,$year))?>" target="_blank" rel="noreferrer">ASX announcements</a>

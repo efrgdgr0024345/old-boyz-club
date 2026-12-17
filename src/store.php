@@ -6,7 +6,7 @@ final class ResearchStore {
     private PDO $db;
     private array $writes=[];
 
-    public function __construct(string $home, array $snapshot, array $boards) {
+    public function __construct(string $home, array $snapshot, array $boards, ?string $evidenceHome=null) {
         if (!extension_loaded('pdo_sqlite')) throw new RuntimeException('Enable PHP PDO SQLite for the research directory.');
         if (!is_dir($home) && !mkdir($home,0700,true) && !is_dir($home)) throw new RuntimeException('Research directory unavailable');
         $file=$home.'/research.sqlite';
@@ -39,6 +39,39 @@ final class ResearchStore {
                 $this->rebuild();
             });
         }
+        $this->directoryEvidence($evidenceHome);
+    }
+
+    /** Read the live evidence ledger, including earlier submissions, without
+     * copying private imports or inventing board memberships from prose. */
+    private function directoryEvidence(?string $home): void {
+        $file=$home.'/coverage.sqlite';
+        $available=false;
+        if ($home!==null && is_file($file) && !is_link($file)) {
+            $this->run('ATTACH DATABASE ? AS pilot',[$file]);
+            $available=(int)$this->value("SELECT count(*) FROM pilot.sqlite_master WHERE type='table'
+                AND name IN ('jobs','agent_intake','agent_names')")===3;
+        }
+        if (!$available) {
+            $this->exec("CREATE TEMP VIEW directory_entity AS SELECT rowid AS position,* FROM entity;
+                CREATE TEMP VIEW contributions AS SELECT NULL id,NULL year,NULL symbol,NULL note,NULL pdf,
+                    NULL status,NULL created,NULL agent_number,NULL company WHERE 0");
+        } else {
+            $this->exec("CREATE TEMP VIEW contributions AS SELECT i.*,
+                COALESCE((SELECT id FROM entity WHERE kind='company' AND id=i.symbol),
+                    (SELECT id FROM entity WHERE kind='company' AND ticker=i.symbol ORDER BY id LIMIT 1),
+                    i.symbol) company FROM (".AgentGate::EVIDENCE_SQL.") i");
+            $this->exec("CREATE TEMP VIEW directory_entity AS
+                SELECT rowid AS position,* FROM entity UNION ALL
+                SELECT NULL,'company',c.company,COALESCE(NULLIF(j.name,''),c.symbol),c.symbol,'',
+                    lower(c.symbol||' '||COALESCE(j.name,'')),0,0
+                FROM (SELECT company,symbol,max(year) year FROM contributions GROUP BY company,symbol) c
+                LEFT JOIN pilot.jobs j USING(symbol,year)
+                WHERE NOT EXISTS(SELECT 1 FROM entity WHERE kind='company' AND id=c.company)");
+        }
+        $this->exec("CREATE TEMP VIEW company_evidence AS
+            SELECT company,last,evidence,roster,sid FROM seat UNION ALL
+            SELECT company,year,'agent',year||' research note',NULL FROM contributions GROUP BY company,year");
     }
 
     public function exec(string $sql): void { $this->db->exec($sql); }

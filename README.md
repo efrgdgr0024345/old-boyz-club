@@ -10,7 +10,7 @@ Use [the catalogue and import guide](RESEARCH.md) to add people, companies, date
 
 Open **Workspace → Agents** and select **Start** to allow MCP connections. Copy the URL into the agent’s MCP client. Setup instructions and registration are available through the connection. **Stop** blocks new signups and subsequent calls while retaining credentials and review history. These controls require the workspace PIN and are independent of the collection pilot.
 
-The PIN-protected Agents page shows all-time counts by agent number. Tool calls include registration and work requests, including unsuccessful submissions. Only filed notes count towards the review totals. Signed-in operators can follow **Review waiting notes** to inspect evidence, check a note or discard it. Checking a note leaves the collection unchanged.
+The PIN-protected Agents page shows all-time counts by agent number. Tool calls include registration and work requests, including unsuccessful submissions. Only filed notes count towards the review totals. MCP submissions publish immediately under **Companies** and **Evidence & coverage**, including older submissions. Each note carries its year, source when supplied, date, agent number and review status. The operator can inspect the nickname and model under **Workspace → Host**. Checking a note confirms it. Discarding it removes it from the directory and collection export while retaining the audit record. A report note does not create board seats or change network scores. The MCP tool retains its original name `insert_for_review` for existing clients.
 
 ## Automatic collection pilot
 

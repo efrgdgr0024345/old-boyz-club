@@ -567,7 +567,8 @@ function appointmentCounts(array $rows, string $group): array {
 
 if (PHP_SAPI==='cli' && defined('OBC_NETWORK_TEST')) return;
 $researchHome=$hosted?$home:(defined('FT_PUBLIC_HOME') ? FT_PUBLIC_HOME : dirname(__DIR__).'/data');
-$research=new ResearchStore($researchHome,$snapshot,$boards);
+$evidenceHome=($hosted || defined('FT_PUBLIC_HOME')) ? $home : null;
+$research=new ResearchStore($researchHome,$snapshot,$boards,$evidenceHome);
 if (PHP_SAPI==='cli' && ($argv[1]??'')==='--import-research') {
     try {
         $added=$research->ingest(STDIN);

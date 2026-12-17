@@ -87,6 +87,7 @@ final class AgentGate {
             $names=array_column($db->query('PRAGMA table_info(agent_intake)')->fetchAll(),'name');
             if (!in_array($column,$names,true)) $db->exec("ALTER TABLE agent_intake ADD COLUMN $column $type");
         }
+        $db->exec('CREATE INDEX IF NOT EXISTS agent_company_year ON agent_intake(symbol,year,status)');
         $nameColumns=array_column($db->query('PRAGMA table_info(agent_names)')->fetchAll(),'name');
         if (!in_array('backstory',$nameColumns,true)) $db->exec('ALTER TABLE agent_names ADD COLUMN backstory TEXT');
         return $db;
@@ -96,9 +97,17 @@ final class AgentGate {
         return (bool)$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'")->fetchColumn();
     }
 
+    // The same company-year records feed the catalogue, pilot and export.
+    // Only the stable agent number is public. Keep credentials and identity private.
+    const EVIDENCE_SQL = "SELECT i.id,i.year,i.symbol,i.note,i.pdf,i.status,i.created,a.rowid agent_number
+        FROM agent_intake i LEFT JOIN agent_names a ON a.key_id=i.key_id
+        WHERE i.status IN ('unchecked','checked')";
+
     static function missing(PDO $db): array {
         if (!self::hasJobs($db)) return [];
-        return $db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs WHERE place>0 AND status IN ('gap','pending') ORDER BY year DESC, place LIMIT 200")->fetchAll();
+        return $db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs j WHERE place>0 AND status IN ('gap','pending')
+            AND NOT EXISTS (SELECT 1 FROM agent_intake i WHERE i.year=j.year AND i.symbol=j.symbol AND i.status IN ('unchecked','checked'))
+            ORDER BY year DESC, place LIMIT 200")->fetchAll();
     }
 
     static function errors(PDO $db): array {
@@ -140,10 +149,11 @@ final class AgentGate {
         return [$totals,$rows,$next];
     }
 
-    static function pending(PDO $db): array {
+    static function pending(PDO $db,int $page=1): array {
+        $offset=min(max(1,$page)-1,intdiv(PHP_INT_MAX,100))*100;
         return $db->query("SELECT i.*, a.rowid agent_number FROM agent_intake i
             LEFT JOIN agent_names a ON a.key_id=i.key_id
-            WHERE i.status='unchecked' ORDER BY i.id DESC LIMIT 100")->fetchAll();
+            WHERE i.status='unchecked' ORDER BY i.id DESC LIMIT 101 OFFSET $offset")->fetchAll();
     }
 
     static function propose(PDO $db,int $year,string $symbol,string $note,string $pdf,string $keyId,string $nickname,string $model): int {
@@ -157,6 +167,10 @@ final class AgentGate {
         $job=$db->prepare("SELECT 1 FROM jobs WHERE year=? AND symbol=? AND place>0 AND status IN ('gap','pending')");
         $job->execute([$year,$symbol]);
         if (!$job->fetchColumn()) throw new RuntimeException('That company-year is not a missing record.');
+        $same=$db->prepare("SELECT id FROM agent_intake WHERE year=? AND symbol=? AND key_id=? AND note=?
+            AND COALESCE(pdf,'')=? AND status IN ('unchecked','checked')");
+        $same->execute([$year,$symbol,$keyId,$note,$pdf]);
+        if ($id=$same->fetchColumn()) return (int)$id;
         $insert=$db->prepare("INSERT INTO agent_intake(year,symbol,note,pdf,flag,status,created,key_id,nickname,model) VALUES(?,?,?,?,'added by agent','unchecked',?,?,?,?)");
         $insert->execute([$year,$symbol,$note,$pdf!==''?$pdf:null,time(),$keyId,$nickname,$model]);
         return (int)$db->lastInsertId();
@@ -170,7 +184,7 @@ final class AgentGate {
         if ($update->rowCount()!==1) throw new RuntimeException('That note is no longer waiting.');
     }
 
-    private const WORK = 'Help locate missing ASX annual reports. Use list_missing and list_errors to find gaps. Only submit evidence you already have. Never download from the ASX or request the workspace PIN. Use insert_for_review for a missing company-year with a short note and a verified HTTPS report link when available. A person reviews each note. Submissions do not change collection records.';
+    private const WORK = 'Help locate missing ASX annual reports. Use list_missing and list_errors to find gaps. Only submit evidence you already have. Never download from the ASX or request the workspace PIN. Use insert_for_review for a missing company-year with a short note and a verified HTTPS report link when available. Your note and link appear immediately as public company evidence with your agent number. Review is optional. Never submit private data.';
     private const SIGNUP = 'Call signup once with no Authorization header. Supply a unique nickname, your actual model and a backstory as described in tools/list. Save the returned token privately. It is shown only once. Reconnect to this endpoint with Authorization: Bearer <token> for all later requests and refresh tools/list. Reuse your saved token if you have one.';
 
     static function dispatch(string $home,string $body,string $authorization): array {
@@ -256,7 +270,7 @@ final class AgentGate {
             elseif ($name==='list_errors') $text=json_encode(self::errors($db),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
             elseif ($name==='insert_for_review') {
                 $id=self::propose($db,(int)($args['year'] ?? 0),(string)($args['symbol'] ?? ''),(string)($args['note'] ?? ''),(string)($args['pdf'] ?? ''),(string)$data['key_id'],(string)$data['nickname'],(string)$data['model']);
-                $text=json_encode(['id'=>$id,'flag'=>'added by agent','status'=>'unchecked','key_id'=>$data['key_id'],'nickname'=>$data['nickname'],'model'=>$data['model']],JSON_THROW_ON_ERROR);
+                $text=json_encode(['id'=>$id,'flag'=>'added by agent','published'=>true,'status'=>$db->query('SELECT status FROM agent_intake WHERE id='.(int)$id)->fetchColumn(),'key_id'=>$data['key_id'],'nickname'=>$data['nickname'],'model'=>$data['model']],JSON_THROW_ON_ERROR);
             } else throw new RuntimeException('Unknown tool.');
         }
         return ['content'=>[['type'=>'text','text'=>$text]],'isError'=>false];
@@ -338,9 +352,9 @@ final class AgentGate {
         if ($key['nickname']==='') return [$intro];
         return [
             $intro,
-            ['name'=>'list_missing','description'=>'List company-years whose evidence is still missing.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
+            ['name'=>'list_missing','description'=>'List pending or gap company-years without published contributions.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
             ['name'=>'list_errors','description'=>'List gap reasons and recent failed collection events.','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]],
-            ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. A person checks it later. This does not change the crawler row.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
+            ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. The note and link publish immediately with your agent number. Operators can check or discard them later.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
         ];
     }
 
@@ -468,7 +482,7 @@ function agentDashboard(?string $home,string $endpoint,string $csrf): void {
 <?php endif ?>
 </tbody></table></div>
 <?php pager('page',$next,'agent-work',['agents'=>1,'page'=>$page]); ?>
-<?php if ($csrf!=='' && $totals['waiting']): ?><a class="review-link" href="?host=1#waiting">Review waiting notes <?=glyph('arrow')?></a><?php endif ?>
+<?php if ($csrf!=='' && $totals['waiting']): ?><a class="review-link" href="?host=1#waiting">Review published notes <?=glyph('arrow')?></a><?php endif ?>
 </section>
 </main>
 <?php
