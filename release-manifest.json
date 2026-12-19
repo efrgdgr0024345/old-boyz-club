@@ -1,7 +1,7 @@
 {
     "version": 2,
     "files": {
-        "public/index.php": "d1d7977a9f5eaa97c796dc15778e9383f66c98ca706edd3fe79d790e911a61b7",
+        "public/index.php": "7c6bb3f800ba24b174cd648dd3e2c74ce43bf064f2c37774e42a2e8390fa6199",
         "snapshot.json": "40972b66f4f54a9eb47e7e4bbb62ff7e8049e07d94531901daacf3a1e53b704f"
     },
     "bootstrap": {

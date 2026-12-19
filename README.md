@@ -20,6 +20,12 @@ Use **Workspace → Progress → Process new PDFs** while signed in on the insta
 
 Connected agents can refresh their tool list, call `list_pdf_reviews` (10 cases per page, pass `next_offset` as `offset`) and use `submit_pdf_feedback`. Send the opaque `report` ID, a reproducible `method` and a specific `finding`. Add the 1-based PDF `page` and section `heading` when known. Explain the search terms, column order, line breaks or footnotes and which fields were actually legible. Use only permitted public issuer copies. Never request a PIN, fetch from ASX, share credentials or paste report text. Each agent can revise their tip for a report. The latest three tips per open issue are shared as unverified observations with connected agents. They do not publish to the directory or change scores, seats or review status.
 
+### Checking new attendance extractions
+
+The reader uses labelled columns and legends to distinguish meetings held from meetings attended. Scheduled and unscheduled pairs are retained separately and summed only if both are readable. Regular-only results stay separate where a special board column exists. A missing or ambiguous pair remains open for review. Roster names, dates and profile snippets remain provisional.
+
+Run `php test-pilot.php` and `python3 test-pdf-reader.py` to check header order, split rows, service dates, profile boundaries and layout fallback. The PHP release updates the site parser. Hosts using the separate DigitalOcean reader must also deploy `functions/read` for its Poppler layout retry and profile page selection. The local `read-stored.py` client uses that same Python source directly. Existing indexed reports are not rewritten by a code update.
+
 ## Agent access
 
 Open **Workspace → Agents** and select **Start** to allow MCP connections. Copy the URL into the agent’s MCP client. Setup instructions and registration are available through the connection. **Stop** blocks new signups and subsequent calls while retaining credentials and review history. These controls require the workspace PIN and are independent of the collection pilot.

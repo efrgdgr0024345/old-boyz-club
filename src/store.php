@@ -84,6 +84,9 @@ final class ResearchStore {
                     $f=$facts[$name]??[];
                     $detail=['Attendance table, provisional identity.'];
                     if (isset($f['held'])) $detail[]='Board meetings attended: '.$f['attended'].'/'.$f['held'].'.';
+                    if (isset($f['regular']['held'],$f['regular']['attended'])) {
+                        $detail[]='Regular board meetings attended '.$f['regular']['attended'].'/'.$f['regular']['held'].'. Special meetings excluded.';
+                    }
                     if (isset($f['departed'])) $detail[]='Departed '.$f['departed'].'.';
                     foreach (['bio'=>'Biography','qualifications'=>'Qualifications'] as $key=>$label) {
                         if (isset($f[$key],$f[$key.'_page'])) $detail[]=$label.' (p. '.$f[$key.'_page'].'): '.$f[$key];

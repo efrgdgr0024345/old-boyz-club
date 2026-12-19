@@ -75,6 +75,23 @@ def extract(data, binary):
             raise Refuse("Could not read PDF text")
         with open(txt, "r", errors="replace") as handle:
             text = handle.read()
+        # Raw extraction sometimes joins entire name columns (e.g. StephenJohns).
+        # Retain the original and offer the same page with spacing restored.
+        alternate = []
+        for number, page in enumerate(text.split("\f"), 1):
+            if (len(alternate) >= 3 or number > 450):
+                break
+            if not (BOARD.search(page) and DIRECTOR.search(page) and ATTEND.search(page)):
+                continue
+            if len(re.findall(r"^[A-Z][a-z]+[A-Z][a-z]+ +[0-9]{1,2} +[0-9]{1,2}\b", page, re.M)) < 5:
+                continue
+            try:
+                layout = subprocess.run([binary, "-layout", "-f", str(number), "-l", str(number), pdf, "-"],
+                                        capture_output=True, timeout=10, env=reader_env())
+                if layout.returncode == 0:
+                    alternate.append((number, layout.stdout.decode(errors="replace")))
+            except subprocess.TimeoutExpired:
+                continue
     pages = []
     profiles = []
     used = 0
@@ -85,7 +102,7 @@ def extract(data, binary):
         if page.strip() == "":
             continue
         if BOARD.search(page) is None or DIRECTOR.search(page) is None or ATTEND.search(page) is None:
-            if re.search(r"qualifications:|biography:", page, re.I):
+            if re.search(r"qualifications:|biography:|^Skills and experience\s*$", page, re.I | re.M):
                 profiles.append((number, page))
             continue
         size = len(page.encode())
@@ -94,7 +111,7 @@ def extract(data, binary):
             break
         pages.append({"n": number, "text": page})
         used += size
-    for number, page in profiles:
+    for number, page in alternate + profiles:
         size = len(page.encode())
         if len(pages) >= 80 or used + size > 900_000:
             truncated = True

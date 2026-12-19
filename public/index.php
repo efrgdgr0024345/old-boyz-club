@@ -1520,6 +1520,13 @@ final class PilotSource {
         if (!$process || proc_close($process)!==0 || filesize($path.'.txt')>16000000) throw new RuntimeException('Could not read PDF text');
         $pages=explode("\f",file_get_contents($path.'.txt'));
         $data=self::attendance($pages);
+        if (!$data) {
+            $process=proc_open([pdfReader(),'-layout','-f','1','-l','450',$path,$path.'.txt'],[], $pipes);
+            clearstatcache(true,$path.'.txt');
+            if ($process && proc_close($process)===0 && filesize($path.'.txt')<=16000000) {
+                $data=self::attendance(explode("\f",file_get_contents($path.'.txt')));
+            }
+        }
         if (!$data) throw new RuntimeException('No reliable director attendance table found');
         return $data;
     }
@@ -1550,6 +1557,54 @@ final class PilotSource {
         return array_values(array_unique($names));
     }
 
+    // Use the first labelled Board pair. Repeated Held Attended headings also
+    // contain "Attended Held" across adjacent columns, so never search both ways.
+    private static function meetingOrder(string $page): ?string {
+        $headers=preg_replace('/(?<=\pL)-\h*\n\h*(?=\p{Ll})/u','',$page);
+        $flat=preg_replace('/\s+/u',' ',str_replace("\x07",' ',$headers));
+        if (preg_match('~Column A.{0,110}eligible to attend.{0,280}Column B.{0,90}meetings attended~i',$flat)
+            || preg_match('~Column A: Scheduled indicates.{0,220}Column B: Attended~i',$flat)) return 'held';
+        if (preg_match('~\b(A|B)\b[.): -]*(?:Indicates the )?(?:Number of )?(?:physical )?meetings (held|eligible|attended)\b~i',$flat,$first)
+            && strtoupper($first[1])==='A' && preg_match('~\bB\b[.): -]*(?:Indicates the )?(?:Number of )?(?:physical )?meetings (held|eligible|attended)\b~i',$flat,$second)) {
+            $a=strtolower($first[2])==='attended';
+            $b=strtolower($second[1])==='attended';
+            if ($a!==$b) return $a?'attended':'held';
+        }
+        if (preg_match('~meetings attended by the member/total number of meetings eligible~i',$flat)) return 'attended';
+        if (preg_match('~\battended\s*/\s*held\b|meetings attended and held\b~i',$flat)) return 'attended';
+        if (preg_match('~\beligible to attend\d? attended\d?\b~i',$flat)) return 'held';
+        if (preg_match('~\b(Held|Attended)(?:[a-z0-9]| \(?\d\)?)? (Held|Attended)(?:[a-z0-9])?\b~',$flat,$pair)
+            && $pair[1]!==$pair[2]) return strtolower($pair[1]);
+        return null;
+    }
+
+    private static function meetingCounts(string $order,int $a,int $b): array {
+        [$held,$attended]=$order==='held'?[$a,$b]:[$b,$a];
+        return $held>0 && $attended<=$held ? compact('held','attended') : [];
+    }
+
+    // Match an explicit full name and board role. Committee changes and
+    // month-only statements do not supply a precise service boundary.
+    private static function serviceDates(string $page,string $name): array {
+        $text=preg_replace('/\s+/u',' ',$page);
+        $person=preg_quote($name,'~').'(?:, (?:AO|AC|GNZM)(?: [A-Z]{2,4})?)?';
+        $date='(\d{1,2} [A-Z][a-z]+ \d{4})';
+        $rules=[
+            'appointed'=>'(?:was appointed (?:as )?(?:an? (?:Non-Executive |Executive |Managing )?Director|to the (?:[A-Z]+ )?Board|a member of the Board)|commenced as an? (?:Non-Executive |Executive )?Director|joined the Board)',
+            'departed'=>'(?:retired|resigned|ceased)(?: as (?:an? )?(?:Non-Executive |Executive )?[Dd]irector(?: of the company)?| from the Board(?: and its Committees)?)?'
+        ];
+        $result=[];
+        foreach ($rules as $field=>$action) {
+            if (preg_match_all("~(?<![\\pL'-])$person $action (?:on|effective) $date(?=[., ]|$)~u",$text,$matches)
+                && count(array_unique($matches[1]))===1) {
+                $value=$matches[1][0];
+                $d=DateTimeImmutable::createFromFormat('!j F Y',$value);
+                if ($d && $d->format('j F Y')===$value) $result[$field]=$value;
+            }
+        }
+        return $result;
+    }
+
     // Table rows identify service during the reporting period. They do not prove
     // a start date, full-year overlap or membership at the end of the year.
     static function attendance(array $pages, ?array $numbers=null): ?array {
@@ -1558,18 +1613,46 @@ final class PilotSource {
             $page=str_replace(["\xc2\xa0","‑","–","’","\r"],[' ','-','-',"'",""],$page);
             if (!preg_match('/\bboard\b/i',$page) || !preg_match('/director/i',$page)
                 || !preg_match('/attend|meetings of|meetings held|directors.{0,3} meetings/i',$page)) continue;
+            // Wraps in surnames and post-nominal honours often precede a numeric row.
+            $page=preg_replace('/,\s*(GNZM|AO)\s+(AC|PSM)(\d*)\s+(?=\d)/',', $1 $2$3 ',$page);
+            $page=preg_replace('/\b(van|von|de|der)\h*\n(?=[A-Z][a-z]+\d? +\d)/','$1 ',$page);
+            $page=preg_replace('~ \((?:joined|resigned|retired)\s+[A-Z][a-z]+ \d{4}\)(?=\h+\d)~','',$page);
             $lines=explode("\n",$page);
             $names=[];
             $facts=[];
             $former=false;
-            $heldFirst=preg_match('/\bHeld[a-z0-9]?\s+Attended[a-z0-9]?\b/',$page);
-            $attendedFirst=preg_match('/\bAttended\s*(?:\/|\s)\s*[Hh]eld[0-9]?\b/',$page);
+            $order=self::meetingOrder($page);
+            $split=preg_match('~^\h*\(?Scheduled\)?(?:\(\d\))?\s+(?:(?:meetings(?:\(\d\))?|Board)\s+)?(?:\(?Un-?\s*scheduled|Ad hoc)\b~im',$page);
+            $regularOnly=preg_match('/Regular Board/i',$page) && preg_match('/Special Board/i',$page);
+            $numbered=preg_match('/^Director ((?:A B\h*){2,})$/m',$page,$header);
+            $columns=$numbered ? 2*substr_count($header[1],'A B') : 0;
             foreach ($lines as $i=>$line) {
                 $line=trim($line);
+                if (count($names)>=5 && preg_match('/^Total(?: meetings| number of meetings|$)/i',$line)) break;
                 if (preg_match('/^former directors?$/iD',$line)) $former=true;
                 if (preg_match('~^(?:C )?\d{1,2}(?:/| +)\d{1,2}\b~',$line) && $i>0) $line=trim($lines[$i-1]).' '.$line;
-                if (!preg_match("~^([A-Z][\\pL.' -]{1,55}?)(?: ?\\(?\\d{1,2}\\)?)?(?: C)? +\\d{1,2}(?:/| +)\\d{1,2}(?: |$)~u",$line,$m)) continue;
+                // A separated number after honours can be a footnote. Only remove
+                // one where the same marker has a numbered note on this page.
+                if (preg_match('/, (?:AO|AC) (\d) +\d+ +\d+\b/',$line,$marker)
+                    && preg_match('/\b'.$marker[1].'\. [A-Z]/',$page)) {
+                    $line=preg_replace('/(, (?:AO|AC)) \d +/','$1 ',$line,1);
+                }
+                // A numbered Notes column precedes all A/B pairs in some tables.
+                // Drop it only when the row width proves there is one extra item.
+                $ambiguous=false;
+                if ($numbered && preg_match("~^([A-Z][\\pL.' -]+?) +((?:[0-9]+|n/a|-)(?: +(?:[0-9]+|n/a|-))+)\$~u",$line,$cells)) {
+                    $values=preg_split('/ +/',$cells[2]);
+                    if (count($values)===$columns+1 && preg_match('/^Notes(?: Board|$)/mi',$page)) {
+                        array_shift($values);
+                        $line=$cells[1].' '.implode(' ',$values);
+                    } elseif (count($values)!==$columns) $ambiguous=true;
+                } elseif ($numbered) $ambiguous=true;
+                // Capture counts separately so a superscript cannot become a meeting count.
+                if (!preg_match("~^([A-Z][\\pL.' -]{1,55}?)(?:, (?:AO|AC|GNZM)(?: [A-Z]{2,4})?)?(?: *\\(\\d{1,2}\\)|(?:\\d{1,2},)*\\d{1,2})?(?: [Cc])? +(\\d{1,2})(?:/| +)(\\d{1,2})(?= |$)(?: +(\\d{1,2})(?:/| +)(\\d{1,2})(?= |$))?~u",$line,$m)) continue;
                 $name=trim($m[1]);
+                if ($order && !preg_match('/^(?:AO|AC|GNZM|PSM)\b/',$name) && preg_match("~^[A-Z]{2,}(?: [A-Z'-]{2,})+$~D",$name) && preg_match('/\bA B A B\b/',$page)) {
+                    $name=ucwords(strtolower($name)," '-");
+                }
                 $prior=trim($lines[$i-1] ?? '');
                 if (preg_match('/^\d/',$lines[$i] ?? '')) $prior=trim($lines[$i-2] ?? '');
                 if (str_ends_with($prior,'-') && !str_contains($name,' ')) {
@@ -1577,16 +1660,27 @@ final class PilotSource {
                     $prior=trim($lines[$i-2] ?? '');
                 }
                 if (preg_match('/^[A-Z][a-z]+$/',$prior) && preg_match('/^[A-Z][\pL\x27-]+(?: A[OMC])?$/u',$name)) $name=$prior.' '.$name;
-                if (!str_contains($name,' ') || preg_match('/director|committee|board|meetings|other|total|financial|attendance|held|chair|report|benefits|remuneration|executive|company|number|year|group|limited|share|audit|risk|governance|capital|million|cost|fees|salary|review|section|management|entitled|independent|interest|balance|performance|note |\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b/i',$name)) continue;
+                if (!str_contains($name,' ') || preg_match('/director|committee|board|meetings|other|total|financial|attendance|held|chair|report|benefits|remuneration|executive|company|number|year|group|limited|share|audit|risk|governance|capital|million|cost|fees|salary|review|section|management|entitled|independent|interest|balance|performance|note |\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)$/i',$name)) continue;
                 if (!preg_match('/^[A-Z][\pL.\x27-]*(?: (?:[A-Z][\pL.\x27-]*|van|de|von|der)){1,5}$/uD',$name)) continue;
                 if (!preg_match('/[a-z]/',$name)) continue; // A line of honours alone is not a name.
                 $names[$name]=true;
                 $fact=['former'=>$former];
-                if ($heldFirst!==$attendedFirst && preg_match('~^\s*(?:C )?(\d{1,2})(?:/| +)(\d{1,2})\b~',substr($line,strlen($m[1])),$pair)) {
-                    [$attended,$held]=$heldFirst?[(int)$pair[2],(int)$pair[1]]:[(int)$pair[1],(int)$pair[2]];
-                    if ($held>0 && $held>=$attended) $fact+=compact('attended','held');
+                // Do not guess whether a detached superscript is a count.
+                if ($order && !$ambiguous) {
+                    $first=self::meetingCounts($order,(int)$m[2],(int)$m[3]);
+                    if ($regularOnly && $first) $fact['regular']=$first;
+                    elseif (!$split) $fact+=$first;
+                    elseif ($first) {
+                        $fact['scheduled']=$first;
+                        $other=isset($m[5]) ? self::meetingCounts($order,(int)$m[4],(int)$m[5]) : [];
+                        if ($other) {
+                            $fact['unscheduled']=$other;
+                            foreach (['held','attended'] as $field) $fact[$field]=$first[$field]+$other[$field];
+                        }
+                    }
                 }
-                $facts[$name]=$fact;
+                // A later committee-only table can repeat the whole board.
+                $facts[$name]??=$fact;
             }
             if (count($names)>=5 && count($names)<=20 && count($names)>count($best)) {
                 $best=self::stripFootnotes(array_keys($names));
@@ -1594,7 +1688,7 @@ final class PilotSource {
                 foreach (array_keys($names) as $i=>$raw) {
                     $clean=$best[$i]??null;
                     if ($clean===null || count($names)!==count($best)) continue;
-                    $detail=$facts[$raw];
+                    $detail=$facts[$raw]+self::serviceDates($page,$clean);
                     if ($clean!==$raw && preg_match('/^'.preg_quote(substr($raw,-1),'/').'\. (.+)$/m',$page,$foot)) {
                         if (preg_match('/^(Appointed|Retired|Resigned) as a Director(?: and [^.]*)? on (\d{1,2} [A-Z][a-z]+ \d{4})\./',$foot[1],$date)) {
                             $d=DateTimeImmutable::createFromFormat('!j F Y',$date[2]);
@@ -1602,10 +1696,32 @@ final class PilotSource {
                         }
                         if (preg_match('/^Chair(?:man)? of the Board(?: and|[.])/',$foot[1])) $detail['chair']=true;
                     }
+                    if (isset($detail['departed'])) $detail['former']=true;
                     $details[$clean]=$detail;
                 }
                 $pageNo=$numbers[$n] ?? ($n+1);
             }
+        }
+        // A profile must start with a roster name. Some multi-column PDFs
+        // extract a name AFTER its biography, so do not infer from proximity.
+        if ($best) foreach ($pages as $n=>$page) {
+            if (!preg_match('/^Skills and experience\h*$/mi',$page)) continue;
+            $page=str_replace(["’","‑","\r"],["'","-",""],$page);
+            foreach ($details as $name=>&$info) {
+                $heading=preg_quote($name,'~');
+                if (!preg_match('~^'.$heading.'\h*\n([^\n]{2,100})\n(?:[A-Z ]{2,25}\n)?Appointment\n[^\n]{0,60}\n?Director since ([^\n]{4,30})\nSkills and experience\n(.{10,600}?[.!?])(?=\s)~msiu',$page,$profile)) continue;
+                if (!preg_match('/^(?:B(?:A|Sc|Com|Bus|Eng|Econ|E|Laws|Math|Acc|Fin)|M(?:A|BA|Sc|Com|Eng|Econ)|PhD|DPhil|LLB|LLM|FCA|CPA)\b/',$profile[1])) continue;
+                $source=$numbers[$n]??($n+1);
+                $info+=['qualifications'=>trim($profile[1]),'qualifications_page'=>$source];
+                $bio=preg_replace('/\s+/u',' ',trim($profile[3]));
+                if (str_starts_with($bio,$name.' ') && !str_contains($profile[3],"\n\n")) {
+                    $info+=['bio'=>$bio,'bio_page'=>$source];
+                }
+                $date=trim($profile[2]);
+                $d=DateTimeImmutable::createFromFormat('!j F Y',$date);
+                if ($d && $d->format('j F Y')===$date) $info+=['appointed'=>$date,'appointed_page'=>$source];
+            }
+            unset($info);
         }
         // Only accept explicitly labelled fields immediately under a matched name.
         if ($best) foreach ($pages as $n=>$page) {
@@ -3831,6 +3947,9 @@ final class ResearchStore {
                     $f=$facts[$name]??[];
                     $detail=['Attendance table, provisional identity.'];
                     if (isset($f['held'])) $detail[]='Board meetings attended: '.$f['attended'].'/'.$f['held'].'.';
+                    if (isset($f['regular']['held'],$f['regular']['attended'])) {
+                        $detail[]='Regular board meetings attended '.$f['regular']['attended'].'/'.$f['regular']['held'].'. Special meetings excluded.';
+                    }
                     if (isset($f['departed'])) $detail[]='Departed '.$f['departed'].'.';
                     foreach (['bio'=>'Biography','qualifications'=>'Qualifications'] as $key=>$label) {
                         if (isset($f[$key],$f[$key.'_page'])) $detail[]=$label.' (p. '.$f[$key.'_page'].'): '.$f[$key];
