@@ -666,20 +666,57 @@ final class Pilot {
                 WHEN stage='resolve' THEN 2 ELSE 3 END,year DESC,place LIMIT 1")->fetch() ?: null;
     }
 
-    // An operator can finish an already located document. No discovery or arbitrary URL input.
+    private const READY_PDF = "place>0 AND pdf<>'' AND stage IN ('archive','extract')
+        AND status IN ('pending','running') AND COALESCE(archive_after,0)<=?";
+
+    public function readyPdfs(): int {
+        return (int)$this->sql('SELECT COUNT(*) FROM jobs WHERE '.self::READY_PDF,[time()])->fetchColumn();
+    }
+
+    // Explicit operator action only. Pick the next eligible step under the same lock as cron.
+    public function processNextPdf(): array {
+        return $this->documentStep(null,null);
+    }
+
     public function finishDocument(int $year,int $place): void {
+        $this->documentStep($year,$place);
+    }
+
+    private function documentStep(?int $year,?int $place): array {
         $lock=fopen($this->home.'/coverage.lock','c');
         if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
         try {
-            $job=$this->sql("SELECT * FROM jobs WHERE year=? AND place=? AND place>0 AND pdf IS NOT NULL
-                AND stage IN ('archive','extract') AND status!='found'",[$year,$place])->fetch();
-            if (!$job || !$this->canStore()) throw new RuntimeException('No document ready for storage.');
+            if ($year===null) {
+                $job=$this->sql('SELECT * FROM jobs WHERE '.self::READY_PDF."
+                    ORDER BY remote IS NOT NULL DESC, object IS NOT NULL DESC, year DESC,place LIMIT 1",[time()])->fetch();
+                if (!$job) return ['message'=>'No new PDFs waiting.','remaining'=>0,'continue'=>false];
+            } else {
+                $job=$this->sql("SELECT * FROM jobs WHERE year=? AND place=? AND place>0 AND pdf IS NOT NULL
+                    AND stage IN ('archive','extract') AND status!='found'",[$year,$place])->fetch();
+            }
+            if (!$job) throw new RuntimeException('No document ready for storage.');
+            if (!$this->canStore()) throw new RuntimeException('Configure private PDF storage under Host first.');
             if ($this->sql('SELECT pause_until FROM run')->fetchColumn()>time()) throw new RuntimeException('Source cooldown.');
             $r=$this->paceRow();
-            if ($r['external_count']>=80 || $r['pdf_count']>=20 || $r['next_external']>time()) throw new RuntimeException('Wait for the next transfer window.');
+            if ($r['external_count']>=80 || $r['pdf_count']>=20) throw new RuntimeException('Daily transfer limit reached.');
+            if ($r['next_external']>time()) throw new RuntimeException('Wait for the next transfer window.');
             $job['stage']=$job['object']?'extract':'archive';
             $this->markPace(true);
             $this->process($job);
+            $result=$this->sql('SELECT status,reason,stage FROM jobs WHERE year=? AND place=?',[$job['year'],$job['place']])->fetch();
+            $failed=$result['status']==='gap' || $result['stage']==='search';
+            $message=match(true) {
+                $failed=>'Flagged for review. '.$result['reason'],
+                $result['status']==='found'=>'Attendance table read.',
+                $result['status']==='running'=>'Reader working.',
+                default=>'PDF stored. Extraction pending.'
+            };
+            $remaining=$this->readyPdfs();
+            // A single signed-in step is allowed out of hours. Background steps follow the collection window.
+            $hold=$this->blocked(true);
+            if ($hold==='Waiting for the next minute.') $hold=null;
+            return ['message'=>$job['symbol'].' '.$job['year'].' · '.$message,'remaining'=>$remaining,
+                'hold'=>$hold,'continue'=>$remaining>0 && !$failed && !$hold];
         } finally { fclose($lock); }
     }
 

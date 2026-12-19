@@ -49,6 +49,7 @@ try {
     compareModel($db,boardGraph($snapshot,$boards));
     echo "PASS bundled scores and directed contributions match the reference model\n";
     $db=new ResearchStore($home,$snapshot,$boards);
+    $before=projectCoverage($db);
     $input=[
         ['type'=>'person','id'=>'a','name'=>'Someone'],
         ['type'=>'person','id'=>'b','name'=>'Someone'],
@@ -76,6 +77,13 @@ try {
     checkResearch(count(suggestions($db,'someone'))===2,'Identical names merged');
     checkResearch($db->value('SELECT count(*) FROM relation')===3,'Missing relationships');
     checkResearch($db->value("SELECT count(*) FROM seat WHERE person='a' AND company='added'")===2,'Lost observation');
+    $coverage=projectCoverage($db);
+    checkResearch($coverage['goal']===10000 && count($coverage['years'])===20 &&
+        isset($coverage['years'][2006],$coverage['years'][2025]) && !isset($coverage['years'][2026]),
+        'Unexpected historical milestone');
+    checkResearch($coverage['total']===$before['total']+4 && $coverage['years'][2021]===$before['years'][2021]+1,
+        'Count each observed company-year once without backfilling appointments');
+    echo "PASS historical project coverage and duplicate directors\n";
     $revision=$db->value('SELECT revision FROM state');
     foreach ([
         ['to_id'=>'missing']+$relationship,

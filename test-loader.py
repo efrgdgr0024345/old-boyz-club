@@ -150,6 +150,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 hashlib.sha256(b'BHP Group\0Ken MacKenzie').hexdigest()[:16])
             page = request('?installer=1')
         assert 'up to date' in request('?installer=1', action='check', csrf=token(page, 'csrf'))
+        progress = request("?workspace=1")
+        assert "Project progress" in progress and "10,000 company-years" in progress
+        assert 'href="?workspace=1"' in request('?overview=1')
+        assert progress.count(' companies" value=') == 20
         crawler = request("?crawler=1")
         assert "Start collection" in crawler and "Board coverage" in crawler
         request("?crawler=1", task="start", csrf="bad", status=403)
@@ -163,7 +167,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'Download &amp; process boards' in docpage
         request('?documents=1',report='bhp',refresh='bad',status=403)
         request('?documents=1',report='../not-a-report',refresh=token(docpage,'refresh'),status=422)
-        for query in ['', '?crawler=1','?stats=1','?method=1','?archive=1','?network=1','?documents=1']:
+        for query in ['', '?workspace=1', '?crawler=1','?stats=1','?method=1','?archive=1','?network=1','?documents=1']:
             nav = request(query).split('<nav aria-label="Main">')[1].split('</nav>')[0]
             assert nav.count('aria-current="page"')==1
             assert re.findall('>([^<]+)</a>',nav)==['Overview','Network','Companies','People','Evidence & coverage','Method','Workspace']
@@ -317,12 +321,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'Board records' in request('?companies=BHP')
         assert 'Michelle Hinchliffe' in request('?q=Hinchliffe')
         assert 'Extra Director' not in request('?companies=new-company',status=404)
-        for route in ('crawler','documents','review','agents','host','installer','identity','update_api','receipt'):
+        for route in ('workspace','crawler','documents','review','agents','host','installer','identity','update_api','receipt'):
             assert 'Enter your PIN' in request('?'+route+'=1'), route
         assert 'Enter your PIN' in request('?crawler=1', task='start')
         assert 'Enter your PIN' in request(refresh='invalid')
-        assert 'Computershare' in request(pin_action='login', pin_csrf=token(request('?crawler=1')), pin=pin)
+        assert 'Project progress' in request('?workspace=1', pin_action='login',
+                                             pin_csrf=token(request('?workspace=1')), pin=pin)
 
+        assert 'Computershare' in request('?overview=1')
         submit['arguments']['note']='Withdraw this entry'
         other=file_note()
         with sqlite3.connect(next(root.glob('.obc-*/coverage.sqlite'))) as db:
@@ -340,6 +346,55 @@ with tempfile.TemporaryDirectory() as tmp:
         export=json.loads(request('?crawler=1&export=1'))
         work=next(j for j in export['jobs'] if j['symbol']=='WBC')
         assert work['stage']=='archive' and work['agent_note']==queued['id']
+        progress = request('?workspace=1')
+        assert 'Agent submissions</dt><dd>1</dd>' in progress
+        assert 'Open PDF requests</dt><dd>0</dd>' in progress
+        assert 'Links awaiting storage</dt><dd>1</dd>' in progress
+        assert 'PDFs stored</dt><dd>0</dd>' in progress
+        assert 'Process new PDFs' in progress and '1 new PDF waiting' in progress
+        request('?crawler=1',task='process_pdf',csrf='bad',status=403)
+        assert 'Configure private PDF storage' in request('?crawler=1',task='process_pdf',
+            csrf=token(request('?crawler=1'),'csrf'),status=409)
+        assert {'list_pdf_reviews','submit_pdf_feedback'} <= {t['name'] for t in tools}
+        with sqlite3.connect(next(root.glob('.obc-*/coverage.sqlite'))) as db:
+            db.execute("UPDATE jobs SET status='gap', stage='extract', reason='No reliable director attendance table found', object='private-key',remote='secret-activation' WHERE symbol='WBC'")
+        db.close()
+        def reviews():
+            res=rpc('tools/call',dict(name='list_pdf_reviews',arguments={}),bearer)['result']
+            assert not res['isError']
+            raw=res['content'][0]['text']
+            assert 'private-key' not in raw and 'secret-activation' not in raw
+            return json.loads(raw)
+        issue=reviews()['reports'][0]
+        assert issue['issuer_pdf']==doc['arguments']['pdf'] and issue['stored']
+        assert issue['issue']=='No reliable attendance table'
+        feedback=dict(report=issue['report'],page=67,heading='Meetings <example>',
+                      method='Search directors report and compare columns',
+                      finding='Eligible and attended labels are on separate lines.')
+        def tip(**updates):
+            return rpc('tools/call',dict(name='submit_pdf_feedback',arguments={**feedback,**updates}),bearer)['result']
+        assert tip(page=-1)['isError'] and tip(report='f'*64)['isError']
+        assert tip(method='https://example.org/key')['isError']
+        assert not tip()['isError'] and not tip(page=68)['isError']
+        tips=reviews()['reports'][0]['feedback']
+        assert len(tips)==1 and tips[0]['page']==68 and tips[0]['agent_number']==1
+        progress=request('?workspace=1')
+        assert 'Meetings &lt;example&gt;' in progress and '1 failed or unusable' in progress
+        assert feedback['finding'] not in request('?evidence=1')
+        with sqlite3.connect(next(root.glob('.obc-*/coverage.sqlite'))) as db:
+            db.execute("UPDATE jobs SET status='found', page=68, people=?, facts='{}' WHERE symbol='WBC'",(json.dumps(list('ABCDE')),))
+        db.close()
+        partial=reviews()['reports'][0]
+        assert partial['missing_director_counts']['attendance']==5 and partial['feedback']==tips
+        with sqlite3.connect(next(root.glob('.obc-*/coverage.sqlite'))) as db:
+            facts={n:dict(appointed='2024',attended=1,held=1,bio='Details',qualifications='MBA') for n in 'ABCDE'}
+            db.execute("UPDATE jobs SET facts=? WHERE symbol='WBC'",(json.dumps(facts),))
+        db.close()
+        assert not reviews()['reports'] and tip()['isError']
+        history=json.loads(request('?crawler=1&export=1'))['pdf_feedback']
+        assert history==tips and 'key_id' not in history[0]
+        print('PASS private PDF issues, feedback, incomplete fields and resolution')
+        print('PASS private project progress and separate linked and stored counts')
         print('PASS immediate public evidence, privacy, search, export, review and withdrawal')
         print('PASS PIN, installation, corrupt loader rejection, self-update, current release and re-login')
     finally:

@@ -210,7 +210,7 @@ if (PHP_SAPI !== 'cli' && !$hosted && !defined('FT_PUBLIC_HOME')) {
             if ($pinAccess===null) return;
             if (empty($pinAccess['guest'])) define('FT_LOCAL_AUTH', true);
         }
-    } elseif (isset($_GET['crawler']) || isset($_GET['documents']) || isset($_GET['host']) || isset($_GET['agents']) || isset($_GET['review'])) {
+    } elseif (isset($_GET['workspace']) || isset($_GET['crawler']) || isset($_GET['documents']) || isset($_GET['host']) || isset($_GET['agents']) || isset($_GET['review'])) {
         http_response_code(403);
         exit('Workspace requires the installed loader.');
     }
@@ -569,6 +569,14 @@ if (PHP_SAPI==='cli' && defined('OBC_NETWORK_TEST')) return;
 $researchHome=$hosted?$home:(defined('FT_PUBLIC_HOME') ? FT_PUBLIC_HOME : dirname(__DIR__).'/data');
 $evidenceHome=($hosted || defined('FT_PUBLIC_HOME')) ? $home : null;
 $research=new ResearchStore($researchHome,$snapshot,$boards,$evidenceHome);
+if (isset($_GET['workspace']) && PHP_SAPI!=='cli') {
+    if (!$hosted && !defined('FT_LOCAL_AUTH')) {
+        http_response_code(403);
+        exit('Sign in to open Workspace.');
+    }
+    projectProgressPage($research,$hosted ? new Pilot($home) : null,$styleNonce,$pinAccess['csrf']??'');
+    return;
+}
 if (PHP_SAPI==='cli' && ($argv[1]??'')==='--import-research') {
     try {
         $added=$research->ingest(STDIN);

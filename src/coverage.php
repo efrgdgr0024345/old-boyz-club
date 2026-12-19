@@ -46,9 +46,20 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             exit('Sign in and reload the crawler.');
         }
         $action=$_POST['task'] ?? '';
-        if (!in_array($action,['start','pause','step','retry','fetch','finish','reading'],true)) {
+        if (!in_array($action,['start','pause','step','retry','fetch','finish','reading','process_pdf'],true)) {
             http_response_code(422);
             exit('Unknown action');
+        }
+        if ($action==='process_pdf') {
+            header('Content-Type: application/json');
+            header('Cache-Control: no-store');
+            try { $result=$db->processNextPdf(); }
+            catch (RuntimeException $error) {
+                http_response_code(409);
+                $result=['continue'=>false,'message'=>$error instanceof PDOException?'Storage unavailable.':$error->getMessage()];
+            }
+            echo json_encode($result,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+            return;
         }
         if ($action==='reading') {
             $raw=$_POST['reading']??null;
@@ -116,7 +127,9 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             $jobs[$i]['contributions']=$contributions[$job['symbol']][$job['year']] ?? [];
             $jobs[$i]['source']=$job['place'] ? PilotSource::search($job['symbol'],$job['year']) : PilotSource::FUND.PilotSource::DATES[$job['year']];
         }
-        echo json_encode(['as_of'=>gmdate('c'),'basis'=>'Top ten year-end IOZ equities. Place zero marks the annual holdings file.',
+        $tips=$db->sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pdf_feedback'")->fetchColumn()
+            ? PdfReview::feedback($db->db) : [];
+        echo json_encode(['as_of'=>gmdate('c'),'pdf_feedback'=>$tips,'basis'=>'Top ten year-end IOZ equities. Place zero marks the annual holdings file.',
             'scope'=>'Provisional attendance evidence only. Exact dates, identities and completeness unverified.',
             'worker'=>$worker,'jobs'=>$jobs,'history'=>$db->sql('SELECT * FROM events ORDER BY rowid')->fetchAll()],
             JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES);
@@ -377,4 +390,73 @@ if ($openYears && $current['status']!=='gap'): ?>
 <?php pageEnd(); ?>
 </html>
 <?php
+}
+
+/** One observed board per company and year, regardless of roster size or repeated sources. */
+function projectCoverage(ResearchStore $db): array {
+    $target=500;
+    $years=array_fill_keys(range(2025,2006),0);
+    $rows=$db->rows('SELECT last AS year, COUNT(DISTINCT company) AS companies
+        FROM seat WHERE last BETWEEN ? AND ? GROUP BY last',[min(array_keys($years)),max(array_keys($years))]);
+    foreach ($rows as $row) $years[$row['year']]=(int)$row['companies'];
+    $total=array_sum(array_map(fn($n)=>min($target,$n),$years));
+    return ['years'=>$years,'target'=>$target,'total'=>$total,'goal'=>count($years)*$target];
+}
+
+function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,string $csrf): void {
+    ['years'=>$years,'target'=>$target,'total'=>$total,'goal'=>$goal]=projectCoverage($db);
+    $pipeline=$pilot?->sql("SELECT COUNT(*) AS ranked,
+        COUNT(CASE WHEN status IN ('gap','pending') AND object IS NULL AND pdf IS NULL AND agent_note IS NULL THEN 1 END) AS missing,
+        COUNT(agent_note) AS submitted,
+        COUNT(CASE WHEN pdf<>'' AND COALESCE(object,'')='' THEN 1 END) AS linked,
+        COUNT(CASE WHEN object<>'' THEN 1 END) AS stored,
+        COUNT(CASE WHEN status='found' AND people IS NOT NULL THEN 1 END) AS extracted,
+        COUNT(CASE WHEN status='gap' THEN 1 END) AS gaps
+        FROM jobs WHERE place>0")->fetch();
+    pageStart('Project progress',$nonce);
+    pageNav('workspace');
+?>
+<main class="project">
+<div class="project-head">
+<div><div class="overline">Financial Ties · Historical coverage</div>
+<h1>Project progress</h1></div>
+<a class="secondary" href="?workspace=1">Refresh counts</a>
+</div>
+<p>Track the boards of the 500 largest ASX companies each year for 20+ years. The first milestone covers 2006–2025.</p>
+<section class="project-goal" aria-label="Board observations">
+<div><strong><?=number_format($total)?></strong> / <?=number_format($goal)?> company-years observed
+<span><?=number_format(100*$total/$goal,2)?>%</span></div>
+<progress aria-label="Observed company-years against first milestone" max="<?=$goal?>" value="<?=$total?>"></progress>
+<div><b><?=number_format($goal-$total)?> remaining</b> · <?=count(array_filter($years))?> of <?=count($years)?> years with data</div>
+</section>
+<p>One company-year means at least one sourced board seat for a company in that year. Each year counts up to 500 companies. We still need historical market-cap rankings to verify top-500 membership.</p>
+<?php if ($pilot) pdfReviewPanel($pilot,$csrf,$nonce); ?>
+<div class="project-grid">
+<section class="panel"><h2>Companies by year</h2>
+<p>Target of <?=$target?> per year · <?=count(array_filter($years,fn($n)=>$n>=$target))?> years at target</p>
+<div class="project-years">
+<?php foreach ($years as $year=>$count): ?>
+<div><b><?=$year?></b><progress aria-label="<?=$year?> companies" value="<?=min($count,$target)?>" max="<?=$target?>"></progress><span><?=number_format($count)?></span></div>
+<?php endforeach ?>
+</div>
+</section>
+<section class="panel"><h2>Collection pilot</h2>
+<p>Top 10 year-end IOZ holdings. A PDF link alone adds no board observations.</p>
+<?php if ($pipeline): ?>
+<dl>
+<?php foreach (['ranked'=>'Company-years identified','missing'=>'Open PDF requests',
+    'submitted'=>'Agent submissions','linked'=>'Links awaiting storage','stored'=>'PDFs stored','extracted'=>'Attendance tables read','gaps'=>'Company-years flagged'] as $key=>$label): ?>
+<div><dt><?=$label?></dt><dd><?=number_format($pipeline[$key])?></dd></div>
+<?php endforeach ?>
+</dl>
+<p>Worker state · <b><?=e($pilot->state())?></b></p>
+<?php else: ?>
+<p>Collection counts are available on the installed site.</p>
+<?php endif ?>
+<div class="buttons"><a class="primary" href="?crawler=1">Open collection</a><a href="?agents=1">Agent activity</a></div>
+</section>
+</div>
+</main>
+<?php
+    pageEnd();
 }

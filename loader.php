@@ -539,8 +539,12 @@ final class ObcPin
 
     public static function gate(string $entry, string $marker, bool $secure, bool $allowGuest = false): ?array
     {
-        $pinTarget = ($_GET['agents'] ?? '') === '1' ? $entry . '?agents=1'
-            : $entry . (isset($_GET['crawler']) ? '?crawler=1' : '');
+        $pinTarget = $entry . match (true) {
+            ($_GET['agents'] ?? '') === '1' => '?agents=1',
+            isset($_GET['crawler']) => '?crawler=1',
+            isset($_GET['workspace']) => '?workspace=1',
+            default => '',
+        };
         $pinApi = ($_GET['pin_api'] ?? '') === '1';
         session_name('obc_pin');
         ini_set('session.use_strict_mode', '1');
@@ -709,7 +713,7 @@ final class ObcPin
         ObcUi::begin($title, $entry);
         echo '<div class="auth-card"><div class="auth-icon ' . ($saved ? 'success' : '') . '">' . ObcUi::icon($saved ? 'check' : 'lock') . '</div><div class="eyebrow">' . ($setup ? 'LET’S GET YOU STARTED' : 'YOUR WORKSPACE IS WAITING') . '</div><h1>' . $title . '</h1>';
         if ($saved) {
-            echo '<p class="lead-copy">Your PIN is set. Sign in on your next visit and we will get your workspace ready.</p><a class="btn btn-primary w-100" href="' . $escape($entry . '?crawler=1') . '">Continue to sign in ' . ObcUi::icon('arrow') . '</a>';
+            echo '<p class="lead-copy">Your PIN is set. Sign in on your next visit and we will get your workspace ready.</p><a class="btn btn-primary w-100" href="' . $escape($pinTarget === $entry ? $entry . '?workspace=1' : $pinTarget) . '">Continue to sign in ' . ObcUi::icon('arrow') . '</a>';
         } else {
             echo '<p class="lead-copy">' . ($setup ? 'Choose a PIN for your workspace. Use it to manage collections and updates.' : 'Enter your PIN to unlock Workspace.') . '</p>';
             if ($error !== '') { echo '<div class="alert alert-danger" role="alert">' . $escape($error) . '</div>'; }

@@ -75,7 +75,7 @@ function glyph(string $name): string {
 }
 
 function pageNav(string $active, array $scenario=[]): void {
-    $workspace=['crawler'=>'Collection','documents'=>'Documents','review'=>'Review','agents'=>'Agents','host'=>'Host'];
+    $workspace=['workspace'=>'Progress','crawler'=>'Collection','documents'=>'Documents','review'=>'Review','agents'=>'Agents','host'=>'Host'];
     if (defined('OBC_DIRECTORY')) $workspace['installer']='Updates';
     $selected=isset($workspace[$active])?'workspace':match($active){
         'cards'=>'companies','archive','stats'=>'evidence',default=>$active
@@ -95,7 +95,7 @@ function pageNav(string $active, array $scenario=[]): void {
 <div class="tagline">Australian board connections</div>
 <nav aria-label="Main">
 <?php foreach ($tabs as $key=>$label):
-    $params = $key==='home'?['overview'=>1]:[($key==='workspace'?'crawler':$key)=>1];
+    $params = $key==='home'?['overview'=>1]:[$key=>1];
     if (in_array($key,['network','method'],true)) $params += $scenario;
 ?>
 <a href="?<?=e(http_build_query($params))?>"<?=$key===$selected?' aria-current="page"':''?>><?=glyph($key)?><?=$label?></a>

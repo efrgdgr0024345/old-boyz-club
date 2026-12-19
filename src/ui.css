@@ -284,3 +284,34 @@ body:has(.ref.open){overflow:hidden}
  .agent-heading form,.agent-heading button{width:100%}
  .work-totals .ico{display:none}
 }
+
+/* Workspace project progress */
+.project-head,.project dl div,.project-years>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.project-head{flex-wrap:wrap}.project .overline{margin-bottom:7px}
+.project p{color:var(--muted);font-size:15px;max-width:90ch}
+.project-goal{background:#103f40;color:#dfefea;padding:24px 28px;border-radius:14px;margin-top:22px}
+.project-goal strong{color:white;font:48px/1 var(--serif);letter-spacing:-.04em}
+.project-goal span{float:right;font:32px var(--serif);color:#cbf4b9}
+.project progress{display:block;width:100%;min-width:0;height:9px;border:0;border-radius:8px;overflow:hidden;background:var(--track,#e8eeeb);accent-color:var(--bar,var(--teal))}
+.project progress::-webkit-progress-bar{background:var(--track,#e8eeeb)}
+.project progress::-webkit-progress-value{background:var(--bar,var(--teal))}
+.project progress::-moz-progress-bar{background:var(--bar,var(--teal))}
+.project-goal progress{--track:#416664;--bar:#cbf4b9;margin:16px 0 12px;height:12px}
+.project-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(310px,1fr);gap:18px;margin-top:24px}
+.project-years{display:grid;grid-template-rows:repeat(10,auto);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0 30px}
+.project-years>div{font-size:14px;padding:6px 0}.project-years b{white-space:nowrap}.project-years progress{flex:1}.project-years span{text-align:right;min-width:32px}
+.project dl div{border-bottom:1px solid var(--line);padding:7px 0;font-size:14px}
+.project dd{margin:0;font-size:18px;font-weight:650}
+@media(max-width:1100px){.project-grid{grid-template-columns:1fr}}
+@media(max-width:580px){
+ .project-goal{padding:18px;font-size:14px}.project-goal strong{font-size:36px}
+ .project-goal span{float:none;display:block;margin-top:8px;font-size:22px}
+ .project-years{grid-template-rows:repeat(20,auto)}
+}
+.pdf-review{margin:22px 0;overflow-wrap:anywhere}
+.pdf-review [hidden],#pdf-status:empty{display:none}
+.pdf-review summary{font-weight:600;color:var(--action);padding:8px 0}
+.pdf-review article{border-top:1px solid var(--line);padding:12px 0;font-size:14px}
+.pdf-review article small{margin-top:4px}
+.pdf-review article details{margin-left:14px}
+.project #pdf-status{background:var(--mint);padding:12px;border-radius:8px;color:var(--ink)}

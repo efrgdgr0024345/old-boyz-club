@@ -157,6 +157,18 @@ try {
         expectPilot($broken->state()==='running' && $broken->sql('SELECT pause_until FROM run')->fetchColumn()===0);
         $process->acceptReading(2025,1,$reading);
         expectPilot($process->sql('SELECT status FROM jobs WHERE place=1')->fetchColumn()==='found');
+        expectPilot($process->readyPdfs()===0);
+        $process->sql("UPDATE jobs SET status='pending',people=NULL,page=NULL WHERE place=1");
+        expectPilot($process->readyPdfs()===1);
+        $step=$process->processNextPdf();
+        expectPilot($step['remaining']===0 && str_contains($step['message'],'Attendance table read'));
+        expectPilot(count(PdfReview::queue($process->db))===1);
+        expectPilot($process->processNextPdf()['remaining']===0);
+        $process->sql("UPDATE jobs SET status='pending',people=NULL,page=NULL WHERE place=1");
+        $failure=$broken->processNextPdf();
+        expectPilot(!$failure['continue'] && str_contains($failure['message'],'Flagged'));
+        expectPilot(str_contains(PdfReview::queue($process->db)[0]['issue'],'Operator check'));
+        expectPilot($broken->readyPdfs()===0);
         unset($process,$broken);
         $link=ReportStore::url(ReportStore::load($storeHome),$kept['object']);
         expectPilot(str_contains($link,'X-Amz-Expires=60') && str_contains($link,'sjhd8w82.syd1.digitaloceanspaces.com') && !str_contains($link,$secret));

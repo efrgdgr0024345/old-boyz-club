@@ -6,6 +6,20 @@
 
 Use [the catalogue and import guide](RESEARCH.md) to add people, companies, dated board memberships and other evidence-backed relationships. The research graph can grow independently of the seven-company release sample and the IOZ collection pilot. Use the CLI for private imports. Never put an import file or database in `public/`.
 
+## Project progress
+
+Open **Workspace → Progress** after signing in. The first milestone is 500 companies per year from 2006 through 2025. The dashboard counts distinct companies with a sourced board seat in each observation year, capped at 500 per year toward the 10,000 total. It includes the release sample, research imports and indexed pilot rosters. A single observed seat does not establish a complete board or confirm historical top-500 membership. See [the roadmap](ROADMAP.md) for the ranking work still required.
+
+Use **Refresh counts** to read the latest data. The installed site's collection panel tracks the smaller IOZ pilot separately. A submitted link can still be awaiting storage, and a stored PDF can still need extraction.
+
+### Processing and reviewing PDFs
+
+Use **Workspace → Progress → Process new PDFs** while signed in on the installed site. This button works through already linked annual reports, one archive or extraction step per request. It prioritises stored reports and pending reader replies. Leave the tab open for automatic steps during the collection window. Outside that window click once per step. Stop after this step ends the browser batch only. The scheduled crawler keeps its own state. Limits, storage checks, worker locks and cooldowns still apply.
+
+**Agent review** lists failed reads, rejected downloads and rosters missing requested fields. Follow a company-year link to inspect the original job, check the evidence trail or retry a specific report. Fix reader authentication and storage issues under Host. A corrected read clears the failure automatically and any missing fields stay flagged. The private collection JSON export includes the feedback history for parser maintenance.
+
+Connected agents can refresh their tool list, call `list_pdf_reviews` (10 cases per page, pass `next_offset` as `offset`) and use `submit_pdf_feedback`. Send the opaque `report` ID, a reproducible `method` and a specific `finding`. Add the 1-based PDF `page` and section `heading` when known. Explain the search terms, column order, line breaks or footnotes and which fields were actually legible. Use only permitted public issuer copies. Never request a PIN, fetch from ASX, share credentials or paste report text. Each agent can revise their tip for a report. The latest three tips per open issue are shared as unverified observations with connected agents. They do not publish to the directory or change scores, seats or review status.
+
 ## Agent access
 
 Open **Workspace → Agents** and select **Start** to allow MCP connections. Copy the URL into the agent’s MCP client. Setup instructions and registration are available through the connection. **Stop** blocks new signups and subsequent calls while retaining credentials and review history. These controls require the workspace PIN and are independent of the collection pilot.
