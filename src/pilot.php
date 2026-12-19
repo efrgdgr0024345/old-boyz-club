@@ -544,10 +544,15 @@ final class ReportStore {
 }
 
 final class PilotPace {
-    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf): ?string {
+    static function outsideHours(DateTimeImmutable $at = new DateTimeImmutable()): ?string {
         $at=$at->setTimezone(new DateTimeZone('Australia/Sydney'));
         $hour=(int)$at->format('G');
         if ((int)$at->format('N')>5 || $hour<9 || $hour>=17) return 'Outside Sydney business hours (Mon–Fri 9 am–5 pm).';
+        return null;
+    }
+
+    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf): ?string {
+        if ($why=self::outsideHours($at)) return $why;
         if ($requests>=80) return 'Daily request limit reached.';
         if ($pdf && $pdfs>=20) return 'Daytime PDF limit reached.';
         if ($next>$at->getTimestamp()) return 'Waiting for the next minute.';
@@ -558,7 +563,7 @@ final class PilotPace {
 final class Pilot {
     public string $paceNote = '';
     public PDO $db;
-    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null) {
+    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null, private ?DateTimeImmutable $clock = null) {
         if (is_link($home.'/coverage.sqlite') || is_link($home.'/coverage.lock')) throw new RuntimeException('Unsafe crawler storage');
         $this->db = new PDO('sqlite:'.$home.'/coverage.sqlite',null,null,[
             PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
@@ -692,15 +697,15 @@ final class Pilot {
     }
 
     // Explicit operator action only. Pick the next eligible step under the same lock as cron.
-    public function processNextPdf(bool $automatic=false): array {
-        return $this->documentStep(null,null,$automatic);
+    public function processNextPdf(): array {
+        return $this->documentStep(null,null);
     }
 
     public function finishDocument(int $year,int $place): void {
         $this->documentStep($year,$place);
     }
 
-    private function documentStep(?int $year,?int $place,bool $automatic=false): array {
+    private function documentStep(?int $year,?int $place): array {
         $lock=fopen($this->home.'/coverage.lock','c');
         if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
         try {
@@ -717,10 +722,7 @@ final class Pilot {
             $job['stage']=$job['object']?'extract':'archive';
             if ($job['stage']==='archive') {
                 if ($this->sql('SELECT pause_until FROM run')->fetchColumn()>time()) throw new RuntimeException('Source cooldown.');
-                if ($automatic && ($why=$this->blocked(true))) throw new RuntimeException($why);
-                $r=$this->paceRow();
-                if ($r['external_count']>=80 || $r['pdf_count']>=20) throw new RuntimeException('Daily transfer limit reached.');
-                if ($r['next_external']>time()) throw new RuntimeException('Wait for the next transfer window.');
+                if ($why=$this->blocked(true)) throw new RuntimeException($why);
                 $this->markPace(true);
             }
             $this->process($job);
@@ -942,7 +944,7 @@ final class Pilot {
     public function blocked(bool $pdf): ?string {
         if (!$this->limitsLive()) return null;
         $r=$this->paceRow();
-        return PilotPace::decision(new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf);
+        return PilotPace::decision($this->clock ?? new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf);
     }
 
     private function markPace(bool $pdf): void {

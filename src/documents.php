@@ -53,9 +53,11 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
         $prior=savedReport($home,$code);
         $space=ReportStore::load($home);
         if ($prior && (!$space || !empty($prior['object']))) return "$company · Reused $expected verified profiles without downloading or parsing.";
+        if ($why=PilotPace::outsideHours()) throw new RuntimeException($why);
         $binary = pdfReader();
         $progress(1,$company,'Downloading 2024 report');
         sleep(1);
+        if ($why=PilotPace::outsideHours()) throw new RuntimeException($why);
         downloadReport($code,$file,$progress);
         $progress(1,$company,number_format(filesize($file)/1000000,1).' MB downloaded');
         $progress(2,'Verify PDF','Checking SHA-256 against the pinned report');
@@ -152,7 +154,7 @@ function documentPage(bool $hosted,?string $home,array $boards,bool $saved,strin
 <section class="doc-panel">
 <div class="doc-tag">Historical records · 2024</div>
 <h2>Annual reports</h2>
-<p>Choose a report to download temporarily and verify its SHA-256. When Poppler is installed, selected pages are read and matching profiles gain experience excerpts. Without it, a checksum match keeps the names already reviewed, and a different file is refused. The temporary PDF is deleted either way.</p>
+<p>External downloads run Monday to Friday, 9 am–5 pm Sydney time. Choose a report to download temporarily and verify its SHA-256. When Poppler is installed, selected pages are read and matching profiles gain experience excerpts. Without it, a checksum match keeps the names already reviewed, and a different file is refused. The temporary PDF is deleted either way.</p>
 <?php if ($hosted && !pdfReader()): ?><p role="alert">This host has no Poppler pdftotext, so it cannot re-read a PDF. The download still checks the file. A matching checksum keeps the reviewed names.</p><?php endif ?>
 <?php foreach (REPORTS as $code=>[$company,$first,$last,$expected]):
     $data = $hosted ? savedReport($home,$code) : null; ?>
@@ -160,7 +162,7 @@ function documentPage(bool $hosted,?string $home,array $boards,bool $saved,strin
 <a href="<?=e(MIRROR.$code.'_2024.pdf')?>" target="_blank" rel="noreferrer">Source PDF ↗</a>
 <?php if ($data): ?><a href="?archive=1&amp;company=<?=rawurlencode($company)?>">View extracts →</a>
 <?php elseif ($hosted): ?>
-<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button><?=pdfReader() ? 'Download & process' : 'Download & check'?></button></form>
+<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button <?=PilotPace::outsideHours()?'disabled':''?>><?=pdfReader() ? 'Download & process' : 'Download & check'?></button></form>
 <?php endif ?></div>
 <?php endforeach ?>
 <div class="doc-row"><div><b>Macquarie Bank / Group</b><span>Manually reviewed sample · No automated parser</span></div>

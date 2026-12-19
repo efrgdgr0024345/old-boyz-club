@@ -53,7 +53,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         if ($action==='process_pdf') {
             header('Content-Type: application/json');
             header('Cache-Control: no-store');
-            try { $result=$db->processNextPdf(($_POST['automatic']??'')==='1'); }
+            try { $result=$db->processNextPdf(); }
             catch (RuntimeException $error) {
                 http_response_code(409);
                 $result=['continue'=>false,'message'=>$error instanceof PDOException?'Storage unavailable.':$error->getMessage()];
@@ -240,7 +240,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php if ($worker): ?>
 <section class="c-panel"><h2>Document collection</h2>
 <p><b><?=$stored?> full PDFs stored</b> · <?=$found?> attendance tables read · <?=count(array_filter($jobs,fn($j)=>$j['pdf'] && !$j['object']))?> linked without a stored copy</p>
-<p>Stored reports can be read at any time. Automatic discovery runs Monday to Friday, 9 am–5 pm Sydney time.
+<p>Stored reports can be read at any time. Discovery and external downloads run Monday to Friday, 9 am–5 pm Sydney time.
 Last cron call: <?=$worker['last_cron'] ? gmdate('j M Y H:i:s',$worker['last_cron']).' UTC · '.e($worker['message']??'') : 'No call recorded since this update'?>.</p>
 <?php if ($running && !$db->blocked(false) && time()-(int)$worker['last_cron']>300): ?>
 <p class="c-warning">No scheduled call in the last five minutes. Check the hosting account’s cron command and PHP error log.</p>
@@ -310,7 +310,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <p class="c-muted">The file address is created when you click and stops working after one minute.<?=$current['page']?' Page '.$current['page'].'.':''?></p>
 <?php elseif ($current['pdf']): ?><p class="c-muted">The stored copy is not ready yet.</p><?php endif ?>
 <?php if ($current['pdf'] && $current['status']!=='found' && $csrf && in_array($current['stage'],['archive','extract'],true)): ?>
-<form action="?crawler=1" method="post"><input type="hidden" name="csrf" value="<?=e($csrf)?>"><input type="hidden" name="year" value="<?=$year?>"><input type="hidden" name="place" value="<?=$current['place']?>"><button name="task" value="finish"><?=$current['object']?'Read stored report':'Archive linked PDF'?></button></form>
+<form action="?crawler=1" method="post"><input type="hidden" name="csrf" value="<?=e($csrf)?>"><input type="hidden" name="year" value="<?=$year?>"><input type="hidden" name="place" value="<?=$current['place']?>"><button name="task" value="finish" <?=!$current['object'] && PilotPace::outsideHours()?'disabled':''?>><?=$current['object']?'Read stored report':'Archive linked PDF'?></button></form>
 <?php endif ?>
 <?php if ($current['agent_note']): ?><p>Agent contribution #<?=$current['agent_note']?> · <?=$current['object']?'Stored':'Awaiting storage'?></p><?php endif ?>
 <?php if ($current['status']==='gap'): ?><div class="c-warning"><b>Missing · <?=pilotStage($current['stage'])?></b><br><?=e($current['reason'])?><br><?=match($current['stage']){'search'=>'PDF and director names unverified.','resolve'=>'Director names unverified until a PDF is linked.',default=>'Director names and board size remain unknown.'}?></div>
@@ -348,7 +348,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 </aside></div>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
-<p>Schedule <code>php /path/to/loader.php --crawl</code> every minute. The worker waits outside Sydney weekday hours and honours pauses, source cooldowns, a daily 80-request limit and 20 PDF operations. Start or resume once. A source refusal requires operator review before restarting.</p>
+<p>Schedule <code>php /path/to/loader.php --crawl</code> every minute. The worker pauses external downloads outside Sydney weekday hours and honours pauses, source cooldowns, a daily 80-request limit and 20 PDF operations. Start or resume once. A source refusal requires operator review before restarting.</p>
 <p>The collector keeps complete reports up to 80 MB in private storage. It checks the reader checksum against the archive before adding provisional observations to the directory. The reader examines up to 450 pages. Review missing dates, identity matches and incomplete attendance tables against the PDF.</p>
 <p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. The directory also indexes stored report observations alongside reviewed sources. A gap means evidence is missing, never zero directors.</p>
 </details>

@@ -175,7 +175,7 @@ try {
             expectPilot($source==='' && str_contains($signed,'digitaloceanspaces.com'));
             if (++$calls===1) return ['state'=>'wait','id'=>str_repeat('d',32)];
             return $reader($id,$source,$signed);
-        });
+        },clock:$at->modify('+8 hours'));
         $day=(new DateTimeImmutable('now',new DateTimeZone('Australia/Sydney')))->format('Y-m-d');
         $storedOnly->sql('UPDATE pace SET day=?,external_count=80,pdf_count=20,next_external=?',[$day,time()+600]);
         $before=$storedOnly->sql('SELECT * FROM pace')->fetch();
@@ -183,9 +183,9 @@ try {
         $storedOnly->sql("UPDATE jobs SET status='pending',archive_after=? WHERE place=1",[time()+600]);
         $storedOnly->sql("INSERT INTO jobs(year,place,symbol,stage,pdf) VALUES(2025,2,'NAB','archive',?)",
             ['https://www.nab.com.au/2025-annual-report.pdf']);
-        $poll=$storedOnly->processNextPdf(true);
+        $poll=$storedOnly->processNextPdf();
         expectPilot($poll['continue'] && $poll['delay']===3 && $poll['hold']===null);
-        $complete=$storedOnly->processNextPdf(true);
+        $complete=$storedOnly->processNextPdf();
         expectPilot(!$complete['continue'] && $complete['remaining']===1 && str_contains($complete['hold'],'cooldown'));
         expectPilot(str_contains($complete['message'],'Attendance table read'));
         $storedOnly->sql("UPDATE jobs SET status='pending' WHERE place=1");
@@ -197,8 +197,17 @@ try {
         try { $storedOnly->processNextPdf(); expectPilot(false); }
         catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'cooldown')); }
         $storedOnly->sql('UPDATE run SET pause_until=0');
-        try { $storedOnly->processNextPdf(); expectPilot(false); }
-        catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'Daily transfer')); }
+        $daytime=new Pilot($storeHome,clock:$at);
+        try { $daytime->processNextPdf(); expectPilot(false); }
+        catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'Daily request')); }
+        $storedOnly->sql('UPDATE pace SET external_count=0,pdf_count=0,next_external=0');
+        $before=$storedOnly->sql('SELECT * FROM pace')->fetch();
+        foreach ([fn()=>$storedOnly->processNextPdf(),fn()=>$storedOnly->finishDocument(2025,2)] as $action) {
+            try { $action(); expectPilot(false); }
+            catch (RuntimeException $e) { expectPilot(str_starts_with($e->getMessage(),'Outside Sydney')); }
+        }
+        expectPilot($storedOnly->sql('SELECT * FROM pace')->fetch()===$before);
+        expectPilot($storedOnly->sql('SELECT status FROM jobs WHERE place=2')->fetchColumn()==='pending');
         $storedOnly->sql("UPDATE jobs SET status='pending',digest=? WHERE place=1",[str_repeat('f',64)]);
         expectPilot(str_contains($storedOnly->processNextPdf()['message'],'checksum') && $calls===4);
         echo "PASS stored reads during external cooldown and exhausted quotas, polling and identity checks\n";

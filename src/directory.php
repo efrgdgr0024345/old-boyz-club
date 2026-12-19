@@ -34,6 +34,7 @@ function documentBody(string $url, array $headers): array {
             return strlen($chunk);
         },
     ]);
+    if (PHP_SAPI !== 'cli' && ($why=PilotPace::outsideHours())) throw new RuntimeException($why);
     if (!curl_exec($client)) throw new RuntimeException('Transfer failed at '.parse_url($url,PHP_URL_HOST));
     $status = curl_getinfo($client,CURLINFO_RESPONSE_CODE);
     return compact('status','body','validators');
@@ -324,6 +325,8 @@ if ($hosted) {
         try {
             if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
                 $notice = 'A refresh is already running. Reload shortly to see the result.';
+            } elseif ($why=PilotPace::outsideHours()) {
+                $notice = $why;
             } elseif (time() - (int)stream_get_contents($lock) < 300) {
                 $notice = 'Refresh is limited to once every five minutes. Showing the last saved boards.';
             } else {

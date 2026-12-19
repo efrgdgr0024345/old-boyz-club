@@ -641,7 +641,8 @@ function pageEnd(): void {
 
 function refreshButton(string $token, string $label): void {
 ?>
-<form id="refresh" data-job method="post"><input type="hidden" name="refresh" value="<?=e($token)?>"><button><?=e($label)?></button></form>
+<form id="refresh" data-job method="post"><input type="hidden" name="refresh" value="<?=e($token)?>"><button <?=PilotPace::outsideHours()?'disabled':''?>><?=e($label)?></button></form>
+<?php if ($why=PilotPace::outsideHours()): ?><p><?=e($why)?></p><?php endif ?>
 <?php
 }
 
@@ -1232,9 +1233,11 @@ function processReport(string $home,string $code,array $snapshot,callable $progr
         $prior=savedReport($home,$code);
         $space=ReportStore::load($home);
         if ($prior && (!$space || !empty($prior['object']))) return "$company · Reused $expected verified profiles without downloading or parsing.";
+        if ($why=PilotPace::outsideHours()) throw new RuntimeException($why);
         $binary = pdfReader();
         $progress(1,$company,'Downloading 2024 report');
         sleep(1);
+        if ($why=PilotPace::outsideHours()) throw new RuntimeException($why);
         downloadReport($code,$file,$progress);
         $progress(1,$company,number_format(filesize($file)/1000000,1).' MB downloaded');
         $progress(2,'Verify PDF','Checking SHA-256 against the pinned report');
@@ -1331,7 +1334,7 @@ function documentPage(bool $hosted,?string $home,array $boards,bool $saved,strin
 <section class="doc-panel">
 <div class="doc-tag">Historical records · 2024</div>
 <h2>Annual reports</h2>
-<p>Choose a report to download temporarily and verify its SHA-256. When Poppler is installed, selected pages are read and matching profiles gain experience excerpts. Without it, a checksum match keeps the names already reviewed, and a different file is refused. The temporary PDF is deleted either way.</p>
+<p>External downloads run Monday to Friday, 9 am–5 pm Sydney time. Choose a report to download temporarily and verify its SHA-256. When Poppler is installed, selected pages are read and matching profiles gain experience excerpts. Without it, a checksum match keeps the names already reviewed, and a different file is refused. The temporary PDF is deleted either way.</p>
 <?php if ($hosted && !pdfReader()): ?><p role="alert">This host has no Poppler pdftotext, so it cannot re-read a PDF. The download still checks the file. A matching checksum keeps the reviewed names.</p><?php endif ?>
 <?php foreach (REPORTS as $code=>[$company,$first,$last,$expected]):
     $data = $hosted ? savedReport($home,$code) : null; ?>
@@ -1339,7 +1342,7 @@ function documentPage(bool $hosted,?string $home,array $boards,bool $saved,strin
 <a href="<?=e(MIRROR.$code.'_2024.pdf')?>" target="_blank" rel="noreferrer">Source PDF ↗</a>
 <?php if ($data): ?><a href="?archive=1&amp;company=<?=rawurlencode($company)?>">View extracts →</a>
 <?php elseif ($hosted): ?>
-<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button><?=pdfReader() ? 'Download & process' : 'Download & check'?></button></form>
+<form method="post" data-job><input type="hidden" name="refresh" value="<?=e($token)?>"><input type="hidden" name="report" value="<?=$code?>"><button <?=PilotPace::outsideHours()?'disabled':''?>><?=pdfReader() ? 'Download & process' : 'Download & check'?></button></form>
 <?php endif ?></div>
 <?php endforeach ?>
 <div class="doc-row"><div><b>Macquarie Bank / Group</b><span>Manually reviewed sample · No automated parser</span></div>
@@ -1895,10 +1898,15 @@ final class ReportStore {
 }
 
 final class PilotPace {
-    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf): ?string {
+    static function outsideHours(DateTimeImmutable $at = new DateTimeImmutable()): ?string {
         $at=$at->setTimezone(new DateTimeZone('Australia/Sydney'));
         $hour=(int)$at->format('G');
         if ((int)$at->format('N')>5 || $hour<9 || $hour>=17) return 'Outside Sydney business hours (Mon–Fri 9 am–5 pm).';
+        return null;
+    }
+
+    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf): ?string {
+        if ($why=self::outsideHours($at)) return $why;
         if ($requests>=80) return 'Daily request limit reached.';
         if ($pdf && $pdfs>=20) return 'Daytime PDF limit reached.';
         if ($next>$at->getTimestamp()) return 'Waiting for the next minute.';
@@ -1909,7 +1917,7 @@ final class PilotPace {
 final class Pilot {
     public string $paceNote = '';
     public PDO $db;
-    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null) {
+    public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null, private ?DateTimeImmutable $clock = null) {
         if (is_link($home.'/coverage.sqlite') || is_link($home.'/coverage.lock')) throw new RuntimeException('Unsafe crawler storage');
         $this->db = new PDO('sqlite:'.$home.'/coverage.sqlite',null,null,[
             PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
@@ -2043,15 +2051,15 @@ final class Pilot {
     }
 
     // Explicit operator action only. Pick the next eligible step under the same lock as cron.
-    public function processNextPdf(bool $automatic=false): array {
-        return $this->documentStep(null,null,$automatic);
+    public function processNextPdf(): array {
+        return $this->documentStep(null,null);
     }
 
     public function finishDocument(int $year,int $place): void {
         $this->documentStep($year,$place);
     }
 
-    private function documentStep(?int $year,?int $place,bool $automatic=false): array {
+    private function documentStep(?int $year,?int $place): array {
         $lock=fopen($this->home.'/coverage.lock','c');
         if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
         try {
@@ -2068,10 +2076,7 @@ final class Pilot {
             $job['stage']=$job['object']?'extract':'archive';
             if ($job['stage']==='archive') {
                 if ($this->sql('SELECT pause_until FROM run')->fetchColumn()>time()) throw new RuntimeException('Source cooldown.');
-                if ($automatic && ($why=$this->blocked(true))) throw new RuntimeException($why);
-                $r=$this->paceRow();
-                if ($r['external_count']>=80 || $r['pdf_count']>=20) throw new RuntimeException('Daily transfer limit reached.');
-                if ($r['next_external']>time()) throw new RuntimeException('Wait for the next transfer window.');
+                if ($why=$this->blocked(true)) throw new RuntimeException($why);
                 $this->markPace(true);
             }
             $this->process($job);
@@ -2293,7 +2298,7 @@ final class Pilot {
     public function blocked(bool $pdf): ?string {
         if (!$this->limitsLive()) return null;
         $r=$this->paceRow();
-        return PilotPace::decision(new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf);
+        return PilotPace::decision($this->clock ?? new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf);
     }
 
     private function markPace(bool $pdf): void {
@@ -3045,11 +3050,11 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
 <div class="project-head">
 <div><div class="overline">Report processing</div><h2 id="pdf-title"><?=$ready?> new PDF<?=$ready===1?'':'s'?> waiting<small><?=$stored?> stored for reading · <?=$ready-$stored?> awaiting download</small></h2></div>
 <div class="buttons">
-<button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf?'':'disabled'?>>Process new PDFs</button>
+<button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf && ($stored || !PilotPace::outsideHours())?'':'disabled'?>>Process new PDFs</button>
 <button type="button" class="secondary" id="stop-pdfs" hidden>Stop after this step</button>
 </div>
 </div>
-<p>Keep this tab open. Stored PDFs are read immediately, day or night. External downloads are spaced at least a minute apart. Outside Sydney business hours, a click can fetch one linked PDF and start reading it. A failure stops this batch.</p>
+<p>Keep this tab open. Stored PDFs are read immediately, day or night. External downloads run Monday to Friday, 9 am–5 pm Sydney time, at least a minute apart. Agents can submit links anytime. A failure stops this batch.</p>
 <p id="pdf-status" role="status"></p>
 <details id="pdf-issues">
 <summary>Agent review · <?=count($queue)-$partial?> failed or unusable · <?=$partial?> partial</summary>
@@ -3094,12 +3099,12 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
       finish();
     } else stop.disabled = true;
   };
-  async function step(automatic = false) {
+  async function step() {
     timer = null;
     status.textContent = 'Processing the next PDF step…';
     try {
       const response = await fetch('?crawler=1', {method:'POST', redirect:'error',
-        body:new URLSearchParams({task:'process_pdf',csrf:start.dataset.csrf,automatic:automatic?'1':'0'})});
+        body:new URLSearchParams({task:'process_pdf',csrf:start.dataset.csrf})});
       const result = await response.json();
       status.textContent = result.message + (result.remaining == null ? '' : ' Waiting: ' + result.remaining + '.')
         + (result.remaining && result.hold ? ' ' + result.hold : '');
@@ -3115,11 +3120,11 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
       }
       if (result.continue && !stopped) {
         if (result.delay) status.textContent += ' Next step in ' + result.delay + ' seconds.';
-        timer = setTimeout(() => step(true),result.delay * 1000);
+        timer = setTimeout(step,result.delay * 1000);
       } else {
         finish();
         if (stopped) status.textContent += ' Stopped.';
-        start.disabled = result.remaining === 0;
+        start.disabled = doc.querySelector('#process-pdfs').disabled;
       }
     } catch {
       status.textContent = 'Batch stopped. Refresh counts and check your session before resuming.';
@@ -3192,7 +3197,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         if ($action==='process_pdf') {
             header('Content-Type: application/json');
             header('Cache-Control: no-store');
-            try { $result=$db->processNextPdf(($_POST['automatic']??'')==='1'); }
+            try { $result=$db->processNextPdf(); }
             catch (RuntimeException $error) {
                 http_response_code(409);
                 $result=['continue'=>false,'message'=>$error instanceof PDOException?'Storage unavailable.':$error->getMessage()];
@@ -3379,7 +3384,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php if ($worker): ?>
 <section class="c-panel"><h2>Document collection</h2>
 <p><b><?=$stored?> full PDFs stored</b> · <?=$found?> attendance tables read · <?=count(array_filter($jobs,fn($j)=>$j['pdf'] && !$j['object']))?> linked without a stored copy</p>
-<p>Stored reports can be read at any time. Automatic discovery runs Monday to Friday, 9 am–5 pm Sydney time.
+<p>Stored reports can be read at any time. Discovery and external downloads run Monday to Friday, 9 am–5 pm Sydney time.
 Last cron call: <?=$worker['last_cron'] ? gmdate('j M Y H:i:s',$worker['last_cron']).' UTC · '.e($worker['message']??'') : 'No call recorded since this update'?>.</p>
 <?php if ($running && !$db->blocked(false) && time()-(int)$worker['last_cron']>300): ?>
 <p class="c-warning">No scheduled call in the last five minutes. Check the hosting account’s cron command and PHP error log.</p>
@@ -3449,7 +3454,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <p class="c-muted">The file address is created when you click and stops working after one minute.<?=$current['page']?' Page '.$current['page'].'.':''?></p>
 <?php elseif ($current['pdf']): ?><p class="c-muted">The stored copy is not ready yet.</p><?php endif ?>
 <?php if ($current['pdf'] && $current['status']!=='found' && $csrf && in_array($current['stage'],['archive','extract'],true)): ?>
-<form action="?crawler=1" method="post"><input type="hidden" name="csrf" value="<?=e($csrf)?>"><input type="hidden" name="year" value="<?=$year?>"><input type="hidden" name="place" value="<?=$current['place']?>"><button name="task" value="finish"><?=$current['object']?'Read stored report':'Archive linked PDF'?></button></form>
+<form action="?crawler=1" method="post"><input type="hidden" name="csrf" value="<?=e($csrf)?>"><input type="hidden" name="year" value="<?=$year?>"><input type="hidden" name="place" value="<?=$current['place']?>"><button name="task" value="finish" <?=!$current['object'] && PilotPace::outsideHours()?'disabled':''?>><?=$current['object']?'Read stored report':'Archive linked PDF'?></button></form>
 <?php endif ?>
 <?php if ($current['agent_note']): ?><p>Agent contribution #<?=$current['agent_note']?> · <?=$current['object']?'Stored':'Awaiting storage'?></p><?php endif ?>
 <?php if ($current['status']==='gap'): ?><div class="c-warning"><b>Missing · <?=pilotStage($current['stage'])?></b><br><?=e($current['reason'])?><br><?=match($current['stage']){'search'=>'PDF and director names unverified.','resolve'=>'Director names unverified until a PDF is linked.',default=>'Director names and board size remain unknown.'}?></div>
@@ -3487,7 +3492,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 </aside></div>
 <details class="c-panel c-history"><summary>Collection method and background worker</summary>
 <p>BlackRock’s <a href="https://www.blackrock.com/au/products/251852/ishares-core-s-p-asx-200-etf">IOZ fund</a> tracks the S&amp;P/ASX 200. Fund weights are a proxy for company size and can differ from full market capitalisation. Searches use the report year for ASX announcements, or the following year for December reporters RIO and WDS. A company’s financial year can end on a different date.</p>
-<p>Schedule <code>php /path/to/loader.php --crawl</code> every minute. The worker waits outside Sydney weekday hours and honours pauses, source cooldowns, a daily 80-request limit and 20 PDF operations. Start or resume once. A source refusal requires operator review before restarting.</p>
+<p>Schedule <code>php /path/to/loader.php --crawl</code> every minute. The worker pauses external downloads outside Sydney weekday hours and honours pauses, source cooldowns, a daily 80-request limit and 20 PDF operations. Start or resume once. A source refusal requires operator review before restarting.</p>
 <p>The collector keeps complete reports up to 80 MB in private storage. It checks the reader checksum against the archive before adding provisional observations to the directory. The reader examines up to 450 pages. Review missing dates, identity matches and incomplete attendance tables against the PDF.</p>
 <p>Scores use the board network’s default PageRank settings within this pilot. Matching exact names within one ticker is provisional. Shared annual tables imply possible ties. The directory also indexes stored report observations alongside reviewed sources. A gap means evidence is missing, never zero directors.</p>
 </details>
@@ -4719,6 +4724,7 @@ function documentBody(string $url, array $headers): array {
             return strlen($chunk);
         },
     ]);
+    if (PHP_SAPI !== 'cli' && ($why=PilotPace::outsideHours())) throw new RuntimeException($why);
     if (!curl_exec($client)) throw new RuntimeException('Transfer failed at '.parse_url($url,PHP_URL_HOST));
     $status = curl_getinfo($client,CURLINFO_RESPONSE_CODE);
     return compact('status','body','validators');
@@ -5009,6 +5015,8 @@ if ($hosted) {
         try {
             if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
                 $notice = 'A refresh is already running. Reload shortly to see the result.';
+            } elseif ($why=PilotPace::outsideHours()) {
+                $notice = $why;
             } elseif (time() - (int)stream_get_contents($lock) < 300) {
                 $notice = 'Refresh is limited to once every five minutes. Showing the last saved boards.';
             } else {

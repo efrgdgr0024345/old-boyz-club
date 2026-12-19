@@ -115,11 +115,11 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
 <div class="project-head">
 <div><div class="overline">Report processing</div><h2 id="pdf-title"><?=$ready?> new PDF<?=$ready===1?'':'s'?> waiting<small><?=$stored?> stored for reading · <?=$ready-$stored?> awaiting download</small></h2></div>
 <div class="buttons">
-<button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf?'':'disabled'?>>Process new PDFs</button>
+<button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf && ($stored || !PilotPace::outsideHours())?'':'disabled'?>>Process new PDFs</button>
 <button type="button" class="secondary" id="stop-pdfs" hidden>Stop after this step</button>
 </div>
 </div>
-<p>Keep this tab open. Stored PDFs are read immediately, day or night. External downloads are spaced at least a minute apart. Outside Sydney business hours, a click can fetch one linked PDF and start reading it. A failure stops this batch.</p>
+<p>Keep this tab open. Stored PDFs are read immediately, day or night. External downloads run Monday to Friday, 9 am–5 pm Sydney time, at least a minute apart. Agents can submit links anytime. A failure stops this batch.</p>
 <p id="pdf-status" role="status"></p>
 <details id="pdf-issues">
 <summary>Agent review · <?=count($queue)-$partial?> failed or unusable · <?=$partial?> partial</summary>
@@ -164,12 +164,12 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
       finish();
     } else stop.disabled = true;
   };
-  async function step(automatic = false) {
+  async function step() {
     timer = null;
     status.textContent = 'Processing the next PDF step…';
     try {
       const response = await fetch('?crawler=1', {method:'POST', redirect:'error',
-        body:new URLSearchParams({task:'process_pdf',csrf:start.dataset.csrf,automatic:automatic?'1':'0'})});
+        body:new URLSearchParams({task:'process_pdf',csrf:start.dataset.csrf})});
       const result = await response.json();
       status.textContent = result.message + (result.remaining == null ? '' : ' Waiting: ' + result.remaining + '.')
         + (result.remaining && result.hold ? ' ' + result.hold : '');
@@ -185,11 +185,11 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
       }
       if (result.continue && !stopped) {
         if (result.delay) status.textContent += ' Next step in ' + result.delay + ' seconds.';
-        timer = setTimeout(() => step(true),result.delay * 1000);
+        timer = setTimeout(step,result.delay * 1000);
       } else {
         finish();
         if (stopped) status.textContent += ' Stopped.';
-        start.disabled = result.remaining === 0;
+        start.disabled = doc.querySelector('#process-pdfs').disabled;
       }
     } catch {
       status.textContent = 'Batch stopped. Refresh counts and check your session before resuming.';

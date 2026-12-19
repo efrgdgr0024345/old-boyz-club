@@ -179,7 +179,13 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'Waiting for a person' in request('?review=1')
         assert 'Board records' in request('?companies=BHP')
         assert 'View evidence' in request('?companies=BHP')
-        if os.getenv('OBC_TEST_REPORTS')=='1':
+        closed = 'Outside Sydney business hours' in docpage
+        if closed:
+            for url, args in [('?progress=1', {}), ('?documents=1&progress=1', {'report':'bhp'})]:
+                response = request(url, refresh=token(docpage,'refresh'), **args)
+                result = json.loads(response.splitlines()[-1])
+                assert not result['ok'] and 'Outside Sydney business hours' in result['notice']
+        elif os.getenv('OBC_TEST_REPORTS')=='1':
             assert 'PDF processing is unavailable' not in docpage
             for report in ('bhp','cba','wow'):
                 job = dict(refresh=token(docpage,'refresh'),report=report)
@@ -193,7 +199,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert request('?archive=1').count('<summary>Experience')==29
             assert request('?documents=1').count('View extracts')==3
         request(refresh='invalid', status=403)
-        if os.getenv('OBC_TEST_SOURCES') == '1':
+        if not closed and os.getenv('OBC_TEST_SOURCES') == '1':
             stream = request('?progress=1',refresh=token(request(), 'refresh'))
             events = list(map(json.loads,stream.splitlines()))
             assert events[-1]['ok'], events

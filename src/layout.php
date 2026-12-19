@@ -133,7 +133,8 @@ function pageEnd(): void {
 
 function refreshButton(string $token, string $label): void {
 ?>
-<form id="refresh" data-job method="post"><input type="hidden" name="refresh" value="<?=e($token)?>"><button><?=e($label)?></button></form>
+<form id="refresh" data-job method="post"><input type="hidden" name="refresh" value="<?=e($token)?>"><button <?=PilotPace::outsideHours()?'disabled':''?>><?=e($label)?></button></form>
+<?php if ($why=PilotPace::outsideHours()): ?><p><?=e($why)?></p><?php endif ?>
 <?php
 }
 
