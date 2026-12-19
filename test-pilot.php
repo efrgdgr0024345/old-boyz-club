@@ -7,6 +7,13 @@ require __DIR__.'/public/index.php';
 function expectPilot(bool $result): void {
     if (!$result) throw new RuntimeException('Failed check at '.debug_backtrace()[0]['line']);
 }
+foreach (PilotSource::CSL_ARCHIVE as $year=>$url) {
+    expectPilot(PilotSource::issuerPdf($url,'CSL',$year));
+    expectPilot(!PilotSource::issuerPdf($url,'CSL',$year+1));
+    expectPilot(!PilotSource::issuerPdf($url,'MQG',$year));
+    expectPilot(!PilotSource::issuerPdf($url.'?extra=1','CSL',$year));
+    expectPilot(!PilotSource::issuerPdf(str_replace('ListPage','Other',$url),'CSL',$year));
+}
 $issuerCases=[
     ['WES',2024,'2024-annual-report-(including-appendix-4e).pdf'],
     ['TLS',2021,'0821-TEL-AR-2021-FINAL-Singles.pdf'],

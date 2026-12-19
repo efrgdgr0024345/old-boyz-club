@@ -93,7 +93,18 @@ final class PilotSource {
         'GMG'=>'www.goodman.com','ALL'=>'www.aristocrat.com','WTC'=>'www.wisetechglobal.com'
     ];
 
+    // The issuer archive uses document IDs, including filenames with no year.
+    // Bind each verified investor-relations PDF to the year on its cover.
+    const CSL_ARCHIVE = [
+        2018=>'https://investors.csl.com/pdf/9e0d8f1f-7f3f-4caf-822c-f73170694375/Platform/ListPage/Annual-Report-2018.pdf',
+        2019=>'https://investors.csl.com/pdf/6ef0e9e3-90ff-49db-988f-1190046d6b3b/Platform/ListPage/Annual-Report-2019.pdf',
+        2020=>'https://investors.csl.com/pdf/a1853ab6-4a74-4d62-b5f3-b173724dd900/Platform/ListPage/Annual-Report-to-shareholders.pdf',
+        2021=>'https://investors.csl.com/pdf/1ae5bb7e-85a8-4b8a-b7c6-88af598de069/Platform/ListPage/CSL-Annual-Report.pdf',
+        2022=>'https://investors.csl.com/pdf/2142800c-0594-433e-86cf-a34ae84fb6d8/Platform/ListPage/CSL-Annual-Report-2022.pdf',
+    ];
+
     static function issuerPdf(string $url,string $symbol,int $year): bool {
+        if ($symbol==='CSL' && isset(self::CSL_ARCHIVE[$year]) && $url===self::CSL_ARCHIVE[$year]) return true;
         $host=self::ISSUERS[$symbol]??'';
         if ($host==='' || !str_starts_with($url,'https://'.$host.'/')) return false;
         // Wesfarmers publishes the Appendix 4E with the report. Only this

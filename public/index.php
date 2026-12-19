@@ -1447,7 +1447,18 @@ final class PilotSource {
         'GMG'=>'www.goodman.com','ALL'=>'www.aristocrat.com','WTC'=>'www.wisetechglobal.com'
     ];
 
+    // The issuer archive uses document IDs, including filenames with no year.
+    // Bind each verified investor-relations PDF to the year on its cover.
+    const CSL_ARCHIVE = [
+        2018=>'https://investors.csl.com/pdf/9e0d8f1f-7f3f-4caf-822c-f73170694375/Platform/ListPage/Annual-Report-2018.pdf',
+        2019=>'https://investors.csl.com/pdf/6ef0e9e3-90ff-49db-988f-1190046d6b3b/Platform/ListPage/Annual-Report-2019.pdf',
+        2020=>'https://investors.csl.com/pdf/a1853ab6-4a74-4d62-b5f3-b173724dd900/Platform/ListPage/Annual-Report-to-shareholders.pdf',
+        2021=>'https://investors.csl.com/pdf/1ae5bb7e-85a8-4b8a-b7c6-88af598de069/Platform/ListPage/CSL-Annual-Report.pdf',
+        2022=>'https://investors.csl.com/pdf/2142800c-0594-433e-86cf-a34ae84fb6d8/Platform/ListPage/CSL-Annual-Report-2022.pdf',
+    ];
+
     static function issuerPdf(string $url,string $symbol,int $year): bool {
+        if ($symbol==='CSL' && isset(self::CSL_ARCHIVE[$year]) && $url===self::CSL_ARCHIVE[$year]) return true;
         $host=self::ISSUERS[$symbol]??'';
         if ($host==='' || !str_starts_with($url,'https://'.$host.'/')) return false;
         // Wesfarmers publishes the Appendix 4E with the report. Only this
@@ -2574,7 +2585,12 @@ final class AgentGate {
         $rows=$db->query("SELECT year,place,symbol,name,stage,status,reason FROM jobs
             WHERE place>0 AND status IN ('gap','pending') AND object IS NULL AND pdf IS NULL AND agent_note IS NULL
             ORDER BY year DESC,place LIMIT 200")->fetchAll();
-        foreach ($rows as &$row) $row['issuer_host']=PilotSource::ISSUERS[$row['symbol']]??null;
+        foreach ($rows as &$row) {
+            $row['issuer_host']=PilotSource::ISSUERS[$row['symbol']]??null;
+            if ($row['symbol']==='CSL' && isset(PilotSource::CSL_ARCHIVE[$row['year']])) {
+                $row['issuer_pdf']=PilotSource::CSL_ARCHIVE[$row['year']];
+            }
+        }
         return $rows;
     }
 
@@ -2903,7 +2919,7 @@ final class AgentGate {
                     'method'=>['type'=>'string','minLength'=>10,'maxLength'=>500],
                     'finding'=>['type'=>'string','minLength'=>10,'maxLength'=>700]
                 ],'required'=>['report','method','finding'],'additionalProperties'=>false]],
-            ['name'=>'submit_document','description'=>'Queue a direct HTTPS annual report PDF. Use issuer_host with annual report and year in the path (also NAB annual-financial-report, Telstra TEL-AR and Wesfarmers Appendix 4E), or an ASX announcement link to cross-check. No redirects or query strings. Use upload_pdf when enabled. Otherwise wait for site collection.',
+            ['name'=>'submit_document','description'=>'Queue a direct HTTPS annual report PDF. Use the exact issuer_pdf if listed, or issuer_host with annual report and year in the path (also NAB annual-financial-report, Telstra TEL-AR and Wesfarmers Appendix 4E), or an ASX announcement link to cross-check. No redirects or query strings. Use upload_pdf when enabled. Otherwise wait for site collection.',
                 'inputSchema'=>['type'=>'object','properties'=>['symbol'=>['type'=>'string'],'year'=>['type'=>'integer'],'pdf'=>['type'=>'string','maxLength'=>300]],'required'=>['symbol','year','pdf'],'additionalProperties'=>false]],
             ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. The note and link publish immediately with your agent number. Operators can check or discard them later.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
         ];
