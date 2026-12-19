@@ -51,22 +51,34 @@ final class ResearchStore {
         $pilot=new PDO('sqlite:'.$path,null,null,[PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
         $columns=$pilot->query('PRAGMA table_info(jobs)')->fetchAll(PDO::FETCH_COLUMN,1);
         if (!in_array('object',$columns,true)) return;
-        $jobs=$pilot->query("SELECT * FROM jobs WHERE place>0 AND status='found' AND object IS NOT NULL
+        $history=$pilot->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reading_history'")->fetchColumn();
+        $revision=$history?'(SELECT COALESCE(MAX(revision),0) FROM reading_history WHERE digest=jobs.digest)':'0';
+        $jobs=$pilot->query("SELECT jobs.*,$revision AS version FROM jobs WHERE place>0 AND status='found' AND object IS NOT NULL
             AND people IS NOT NULL AND page>0 ORDER BY year,place")->fetchAll();
         if (!$jobs) return;
         $this->exec('CREATE TABLE IF NOT EXISTS indexed_reports(digest TEXT PRIMARY KEY, company TEXT, year INTEGER, page INTEGER, imported INTEGER)');
-        $known=array_flip($this->run('SELECT digest FROM indexed_reports')->fetchAll(PDO::FETCH_COLUMN));
-        $new=array_filter($jobs,fn($j)=>!isset($known[$j['digest']]) && preg_match('/^[a-f0-9]{64}$/D',$j['digest']??'')
+        $this->exec('CREATE TABLE IF NOT EXISTS report_versions(digest TEXT PRIMARY KEY, version INTEGER)');
+        $versions='SELECT i.digest,COALESCE(v.version,0) AS version FROM indexed_reports i LEFT JOIN report_versions v USING(digest)';
+        $known=$this->run($versions)->fetchAll(PDO::FETCH_KEY_PAIR);
+        $new=array_filter($jobs,fn($j)=>($known[$j['digest']]??-1)<$j['version'] && preg_match('/^[a-f0-9]{64}$/D',$j['digest']??'')
             && preg_match('/^[A-Z0-9]{2,6}$/D',$j['symbol']) && $j['object']===ReportStore::objectKey((int)$j['year'],$j['symbol'],$j['digest']));
         if (!$new) return;
-        $this->transaction(function() use ($new) {
+        $this->transaction(function() use ($new,$versions,$pilot) {
             $changed=0;
             foreach ($new as $j) {
                 $year=(int)$j['year'];
                 $ticker=$j['symbol'];
                 $names=json_decode($j['people'],true);
                 if (!is_array($names) || count($names)<5 || count($names)>20 || !filter_var($j['pdf'],FILTER_VALIDATE_URL) || !str_starts_with($j['pdf'],'https://')) continue;
-                if ($this->value('SELECT 1 FROM indexed_reports WHERE digest=?',[$j['digest']])) continue;
+                $current=$this->row($versions.' WHERE i.digest=?',[$j['digest']]);
+                $previous=null;
+                if ($current) {
+                    $version=(int)$current['version'];
+                    if ($version>=$j['version']) continue;
+                    $snapshot=$pilot->prepare('SELECT facts FROM reading_history WHERE digest=? AND revision>? ORDER BY revision LIMIT 1');
+                    $snapshot->execute([$j['digest'],$version]);
+                    $previous=json_decode($snapshot->fetchColumn()?:'{}',true);
+                }
                 $company=$this->value("SELECT id FROM entity WHERE kind='company' AND (ticker=? OR id=?) ORDER BY id=? DESC LIMIT 1",[$ticker,$ticker,$ticker]);
                 if (!$company) {
                     $company=$ticker;
@@ -80,28 +92,45 @@ final class ResearchStore {
                         WHERE s.company=? AND e.name=? COLLATE NOCASE LIMIT 2",[$company,$name]);
                     $person=count($matches)===1?$matches[0]['person']:'report-'.hash('sha256',$ticker."\0".$name);
                     if (count($matches)!==1) $this->entity('person',$person,$name,'','',false);
-                    if ($this->value('SELECT 1 FROM seat WHERE company=? AND person=? AND last=?',[$company,$person,$year])) continue;
-                    $f=$facts[$name]??[];
-                    $detail=['Attendance table, provisional identity.'];
-                    if (isset($f['held'])) $detail[]='Board meetings attended: '.$f['attended'].'/'.$f['held'].'.';
-                    if (isset($f['regular']['held'],$f['regular']['attended'])) {
-                        $detail[]='Regular board meetings attended '.$f['regular']['attended'].'/'.$f['regular']['held'].'. Special meetings excluded.';
+                    $existing=$this->row('SELECT * FROM seat WHERE company=? AND person=? AND last=?',[$company,$person,$year]);
+                    $next=self::reportSeat($j,$company,$person,$facts[$name]??[]);
+                    if ($existing) {
+                        if ($previous===null || $existing['seeded'] || $existing['ceo']!=='' || $existing['ages']!=='[]'
+                            || $existing['evidence']!=='report') continue;
+                        // Only refresh an exact, unreviewed projection of the prior reading.
+                        $old=self::reportSeat($j,$company,$person,$previous[$name]??[]);
+                        if ($old===$next || $existing['note']!==$old['detail'] || $existing['role']!==$old['role']
+                            || $existing['appointed']!==$old['appointed'] || $existing['source']!==$old['source']
+                            || $existing['roster']!==$old['roster_label'] || $existing['document']!==$old['document']
+                            || $this->value('SELECT 1 FROM review WHERE appointment=?',[$existing['appointment']])) continue;
                     }
-                    if (isset($f['departed'])) $detail[]='Departed '.$f['departed'].'.';
-                    foreach (['bio'=>'Biography','qualifications'=>'Qualifications'] as $key=>$label) {
-                        if (isset($f[$key],$f[$key.'_page'])) $detail[]=$label.' (p. '.$f[$key.'_page'].'): '.$f[$key];
-                    }
-                    $date=$f['appointed']??'';
-                    if ((int)substr($date,-4)>$year) $date='';
-                    $changed+=$this->seat(['person_id'=>$person,'company_id'=>$company,'year'=>$year,
-                        'role'=>!empty($f['former'])?'Former director':(!empty($f['chair'])?'Board chair':'Director'),
-                        'appointed'=>$date,'detail'=>implode(' ',$detail),'document'=>$ticker.' annual report '.$year,
-                        'roster_label'=>$year.' attendance table','source'=>explode('#',$j['pdf'])[0].'#page='.$j['page']],false);
+                    $changed+=$this->seat($next,false,$existing['sid']??null);
                 }
-                $this->run('INSERT INTO indexed_reports VALUES(?,?,?,?,?)',[$j['digest'],$company,$year,$j['page'],time()]);
+                $this->run('INSERT OR IGNORE INTO indexed_reports VALUES(?,?,?,?,?)',[$j['digest'],$company,$year,$j['page'],time()]);
+                if ($j['version']) $this->run('INSERT OR REPLACE INTO report_versions VALUES(?,?)',[$j['digest'],$j['version']]);
             }
             if ($changed) $this->rebuild();
         });
+    }
+
+    private static function reportSeat(array $j,string $company,string $person,array $f): array {
+        $year=(int)$j['year'];
+        $ticker=$j['symbol'];
+        $detail=['Attendance table, provisional identity.'];
+        if (isset($f['held'])) $detail[]='Board meetings attended: '.$f['attended'].'/'.$f['held'].'.';
+        if (isset($f['regular']['held'],$f['regular']['attended'])) {
+            $detail[]='Regular board meetings attended '.$f['regular']['attended'].'/'.$f['regular']['held'].'. Special meetings excluded.';
+        }
+        if (isset($f['departed'])) $detail[]='Departed '.$f['departed'].'.';
+        foreach (['bio'=>'Biography','qualifications'=>'Qualifications'] as $key=>$label) {
+            if (isset($f[$key],$f[$key.'_page'])) $detail[]=$label.' (p. '.$f[$key.'_page'].'): '.$f[$key];
+        }
+        $date=$f['appointed']??'';
+        if ((int)substr($date,-4)>$year) $date='';
+        return ['person_id'=>$person,'company_id'=>$company,'year'=>$year,
+            'role'=>(!empty($f['former']) || isset($f['departed']))?'Former director':(!empty($f['chair'])?'Board chair':'Director'),
+            'appointed'=>$date,'detail'=>implode(' ',$detail),'document'=>$ticker.' annual report '.$year,
+            'roster_label'=>$year.' attendance table','source'=>explode('#',$j['pdf'])[0].'#page='.$j['page']];
     }
 
     /** Read the live evidence ledger, including earlier submissions, without
@@ -240,7 +269,7 @@ SQL);
         return $changed;
     }
 
-    private function seat(array $r,bool $seed): int {
+    private function seat(array $r,bool $seed,?int $refresh=null): int {
         $person=self::id($r,'person_id');
         $company=self::id($r,'company_id');
         $last=$r['year']??null;
@@ -262,9 +291,14 @@ SQL);
             self::field($r,'detail',''),$type,self::field($r,'document',''),$ceo,$transition,
             json_encode($r['age_observations']??[],JSON_THROW_ON_ERROR)];
         $key=hash('sha256',json_encode([$person,$company,$appointed],JSON_THROW_ON_ERROR));
+        $fingerprint=hash('sha256',json_encode($args,JSON_THROW_ON_ERROR));
+        if ($refresh!==null) {
+            return $this->write('UPDATE seat SET role=?,appointed=?,first=?,note=?,appointment=?,fingerprint=? WHERE sid=?',
+                [$args[3],$appointed,$first,$args[8],$key,$fingerprint,$refresh]);
+        }
         return $this->write('INSERT INTO seat(person,company,roster,role,appointed,first,last,source,note,evidence,document,
             ceo,transition,ages,seeded,appointment,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(fingerprint) DO NOTHING',[...$args,(int)$seed,$key,hash('sha256',json_encode($args,JSON_THROW_ON_ERROR))]);
+            ON CONFLICT(fingerprint) DO NOTHING',[...$args,(int)$seed,$key,$fingerprint]);
     }
 
     private static function year(string $value): int {

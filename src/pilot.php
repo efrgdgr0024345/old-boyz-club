@@ -955,13 +955,14 @@ final class Pilot {
         } finally { fclose($lock); }
     }
 
-    public function acceptReading(int $year,int $place,array $result): void {
+    public function acceptReading(int $year,int $place,array $result,bool $enrich=false): void {
         $answer=RemoteRead::ready($result);
         $lock=fopen($this->home.'/coverage.lock','c');
         if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
         try {
+            $statuses=$enrich?"'found'":"'gap','pending'";
             $job=$this->sql("SELECT * FROM jobs WHERE year=? AND place=? AND place>0 AND stage='extract'
-                AND status IN ('gap','pending') AND object IS NOT NULL AND remote IS NULL",[$year,$place])->fetch();
+                AND status IN ($statuses) AND object IS NOT NULL AND remote IS NULL",[$year,$place])->fetch();
             if (!$job || !hash_equals($job['digest'],$answer['sha256']) ||
                 $job['object']!==ReportStore::objectKey($year,$job['symbol'],$answer['sha256'])) {
                 throw new RuntimeException('No matching stored report awaiting extraction.');
@@ -969,10 +970,42 @@ final class Pilot {
             $found=PilotSource::attendance(array_column($answer['pages'],'text'),array_column($answer['pages'],'n'));
             if (!$found) throw new RuntimeException('No reliable attendance table.');
             $this->db->beginTransaction();
+            if ($enrich) {
+                if ((int)$job['page']!==$found['page']) throw new RuntimeException('Attendance page changed. Review required.');
+                $people=json_decode($job['people'],true,512,JSON_THROW_ON_ERROR);
+                $facts=json_decode($job['facts']??'{}',true,512,JSON_THROW_ON_ERROR);
+                $before=[$people,$facts];
+                foreach (json_decode($found['facts'],true,512,JSON_THROW_ON_ERROR) as $name=>$fresh) {
+                    if (!in_array($name,$people,true)) {
+                        if (in_array(strtolower($name),array_map('strtolower',$people),true)) continue;
+                        $people[]=$name;
+                    }
+                    $old=$facts[$name]??[];
+                    // A split table and its totals must describe the same meetings.
+                    foreach (['held','attended','scheduled','unscheduled'] as $key) {
+                        if (isset($old[$key]) && ($fresh[$key]??null)!==$old[$key]) {
+                            unset($fresh['held'],$fresh['attended'],$fresh['scheduled'],$fresh['unscheduled']);
+                            break;
+                        }
+                    }
+                    foreach (['appointed','bio','qualifications'] as $key) {
+                        if (isset($old[$key]) && $old[$key]!==($fresh[$key]??null)) unset($fresh[$key.'_page']);
+                    }
+                    $facts[$name]=$old+$fresh;
+                }
+                if (count($people)>20) throw new RuntimeException('Combined roster requires review.');
+                if ($before===[$people,$facts]) return;
+                $this->sql('CREATE TABLE IF NOT EXISTS reading_history (
+                    revision INTEGER PRIMARY KEY, digest TEXT, people TEXT, facts TEXT, page INTEGER, changed INTEGER)');
+                $this->sql('INSERT INTO reading_history(digest,people,facts,page,changed) VALUES(?,?,?,?,?)',
+                    [$job['digest'],$job['people'],$job['facts'],$job['page'],time()]);
+                $found['people']=json_encode($people,JSON_THROW_ON_ERROR);
+                $found['facts']=json_encode($facts,JSON_THROW_ON_ERROR);
+            }
             $this->sql("UPDATE jobs SET status='found',reason=NULL,checked=?,people=?,page=?,facts=? WHERE year=? AND place=?",
                 [time(),$found['people'],$found['page'],$found['facts'],$year,$place]);
-            $this->sql("INSERT INTO events VALUES(?,?,'extract','found','Operator Poppler reader',?,?,?,?)",
-                [$year,$place,time(),$job['pdf'],$job['digest'],$answer['bytes']]);
+            $this->sql("INSERT INTO events VALUES(?,?,'extract','found',?,?,?,?,?)",
+                [$year,$place,$enrich?'Operator Poppler enrichment':'Operator Poppler reader',time(),$job['pdf'],$job['digest'],$answer['bytes']]);
             $this->db->commit();
         } finally {
             if ($this->db->inTransaction()) $this->db->rollBack();

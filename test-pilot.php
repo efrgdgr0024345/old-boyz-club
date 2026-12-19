@@ -180,6 +180,7 @@ try {
         expectPilot($kept['status']==='found' && $kept['object']===$stored && str_starts_with($stored,'asx/2025/CBA/'));
         // The reader must confirm the stored file before the catalogue can use its names.
         $pilot3->sql("UPDATE jobs SET status='pending' WHERE place=1");
+        $table=str_replace("meetings held","meetings held\nAttended Held",$table);
         $reader=function($id,$url,$storedUrl) use ($table,$kept) {
             expectPilot(str_contains($storedUrl,'digitaloceanspaces.com'));
             return ['state'=>'ready','bytes'=>100,'sha256'=>$kept['digest'],'pages'=>[['n'=>20,'text'=>$table]]];
@@ -191,6 +192,26 @@ try {
             $catalogue=new ResearchStore($storeHome,[],[],$storeHome);
             expectPilot((int)$catalogue->value('SELECT count(*) FROM seat')===5);
             expectPilot((int)$catalogue->value('SELECT count(*) FROM baseline')===5);
+            unset($catalogue);
+        }
+        $extra=$reader(null,$pdf,'digitaloceanspaces.com');
+        $extra['pages'][0]['n']=21;
+        try { $process->acceptReading(2025,1,$extra,true); expectPilot(false); }
+        catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'page changed')); }
+        $extra['pages'][0]['n']=20;
+        $extra['pages'][0]['text']=str_replace(['Risk Committee','Andrew Mills 6/6','Lucy Black 10 10'],
+            ["Alice Jones 9/9\nRisk Committee",'Andrew Mills 5/6',''],$table);
+        $extra['pages'][]=['n'=>22,'text'=>"Jane Brown\nQualifications: BCom\nAlan Smith\nQualifications: LLB"];
+        $catalogue=new ResearchStore($storeHome,[],[],$storeHome);
+        $catalogue->exec("UPDATE seat SET note='Manual' WHERE person IN (SELECT id FROM entity WHERE name='Alan Smith')");
+        unset($catalogue);
+        for ($pass=0;$pass<2;$pass++) {
+            $process->acceptReading(2025,1,$extra,true);
+            expectPilot((int)$process->sql('SELECT count(*) FROM reading_history')->fetchColumn()===1);
+            $catalogue=new ResearchStore($storeHome,[],[],$storeHome);
+            expectPilot((int)$catalogue->value('SELECT count(*) FROM seat')===6);
+            expectPilot((int)$catalogue->value("SELECT count(*) FROM seat WHERE note LIKE '%BCom' OR note='Manual'")===2);
+            expectPilot((int)$catalogue->value("SELECT count(*) FROM seat WHERE note LIKE '%6/6.%'")===1);
             unset($catalogue);
         }
         $process->sql("UPDATE jobs SET status='pending',digest=? WHERE place=1",[str_repeat('f',64)]);

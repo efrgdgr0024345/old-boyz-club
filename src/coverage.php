@@ -65,7 +65,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             $raw=$_POST['reading']??null;
             $result=is_string($raw) && strlen($raw)<=2000000 ? json_decode($raw,true,8) : null;
             if (!is_array($result)) { http_response_code(422); exit('Invalid reading'); }
-            try { $db->acceptReading((int)($_POST['year']??0),(int)($_POST['place']??0),$result); }
+            try { $db->acceptReading((int)($_POST['year']??0),(int)($_POST['place']??0),$result,($_POST['enrich']??'')==='1'); }
             catch (Throwable $error) { http_response_code(409); exit('Could not match report or read attendance.'); }
             header('Content-Type: application/json');
             exit('{"ok":true}');

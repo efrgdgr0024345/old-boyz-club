@@ -26,6 +26,8 @@ The reader uses labelled columns and legends to distinguish meetings held from m
 
 Run `php test-pilot.php` and `python3 test-pdf-reader.py` to check header order, split rows, service dates, profile boundaries and layout fallback. The PHP release updates the site parser. Hosts using the separate DigitalOcean reader must also deploy `functions/read` for its Poppler layout retry and profile page selection. The local `read-stored.py` client uses that same Python source directly. Existing indexed reports are not rewritten by a code update.
 
+To re-read a completed report, run `python3 read-stored.py NAB 2019 --enrich` and enter the operator PIN at the prompt. This reads the private archive at any hour. The server requires the same digest and attendance page, retains existing names and facts, and snapshots the previous reading on change. Both catalogues refresh unchanged provisional entries on next access and skip seeded, edited or reviewed entries. Conflicting totals retain their original values and require source review.
+
 ## Agent access
 
 Open **Workspace → Agents** and select **Start** to allow MCP connections. Copy the URL into the agent’s MCP client. Setup instructions and registration are available through the connection. **Stop** blocks new signups and subsequent calls while retaining credentials and review history. These controls require the workspace PIN and are independent of the collection pilot.
