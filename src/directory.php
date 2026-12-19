@@ -232,6 +232,12 @@ if (($_GET['agents'] ?? '')==='1' && PHP_SAPI !== 'cli') {
             exit('Reload Agents and sign in to change access.');
         }
         $action=$_POST['access'] ?? '';
+        if (in_array($action,['allow_upload','deny_upload'],true)) {
+            try { AgentGate::grantUpload($home,(int)($_POST['agent']??0),$action==='allow_upload'); }
+            catch (RuntimeException $e) { http_response_code(422); exit('Check agent settings.'); }
+            header('Location: ?agents=1',true,303);
+            return;
+        }
         if (!in_array($action,['start','stop'],true)) {
             http_response_code(422);
             exit('Choose Start or Stop.');

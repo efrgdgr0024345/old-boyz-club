@@ -284,6 +284,38 @@ try {
             $first=array_column($agents,null,'number')[1];
             expectPilot($first['filed']===3 && $first['waiting']===1 && $first['checked']===1 && $first['discarded']===1);
             expectPilot(!str_contains(json_encode($agents),'Overdraft') && !str_contains(json_encode($agents),'key_id'));
+            $url='https://www.westpac.com.au/2025-annual-report.pdf';
+            $link=['symbol'=>'WBC','year'=>2025,'pdf'=>$url];
+            expectPilot(!$call('submit_document',$link)[1]['result']['isError']);
+            $body="%PDF-1.4\n".str_repeat('x',9000)."\n%%EOF";
+            $meta=$link+['sha256'=>hash('sha256',$body),'bytes'=>strlen($body)];
+            $start=$meta+['offset'=>0,'data'=>base64_encode(substr($body,0,50))];
+            $end=$meta+['offset'=>50,'data'=>base64_encode(substr($body,50))];
+            expectPilot($call('upload_pdf',$start)[1]['result']['isError']);
+            AgentGate::grantUpload($agentHome,1,true);
+            expectPilot(str_contains($call('upload_pdf',$start)[1]['result']['content'][0]['text'],'Private storage'));
+            $uploaded=0;
+            $agent=new Pilot($agentHome,archive:static function ($config,$object,$file) use (&$uploaded,$body) {
+                expectPilot(file_get_contents($file)===$body);
+                $uploaded++;
+            });
+            $key=$row['key_id'];
+            foreach ([['wrong',$start],[$key,$end],[$key,['data'=>'eA==']+$start]] as [$who,$bad]) {
+                try { $agent->uploadPdf($who,$bad); expectPilot(false); }
+                catch (RuntimeException $ex) { expectPilot(!str_contains($ex->getMessage(),'Failed check')); }
+            }
+            expectPilot($agent->uploadPdf($key,$start)['offset']===50);
+            try { $agent->uploadPdf($key,['sha256'=>str_repeat('0',64)]+$end); expectPilot(false); }
+            catch (RuntimeException $ex) { expectPilot(str_contains($ex->getMessage(),'checksum')); }
+            expectPilot($uploaded===0 && !$agent->nextStored());
+            $agent->uploadPdf($key,$start);
+            expectPilot($agent->uploadPdf($key,$end)['stored'] && $agent->uploadPdf($key,$end)['stored']);
+            expectPilot($uploaded===1 && $agent->nextStored()['digest']===$meta['sha256'] && !glob($agentHome.'/upload-*.part'));
+            expectPilot(str_contains($call('upload_pdf',$end)[1]['result']['content'][0]['text'],'"stored":true'));
+            AgentGate::grantUpload($agentHome,1,false);
+            expectPilot($call('upload_pdf',$end)[0]===413);
+            $totals=AgentGate::activity($agentHome)[0];
+            echo "PASS private agent upload, ownership, chunk offsets, checksum, replay and revocation\n";
             AgentGate::revoke($agentHome,$row['key_id']);
             expectPilot($call('list_missing')[0]===401 && AgentGate::activity($agentHome)[0]===$totals);
             for ($i=0;$i<20;$i++) {

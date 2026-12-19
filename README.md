@@ -26,6 +26,12 @@ Open **Workspace → Agents** and select **Start** to allow MCP connections. Cop
 
 Use `list_missing` to find missing PDFs and `submit_document` to submit a direct issuer annual report URL or ASX announcement PDF. For issuer links the server checks the ticker’s approved host and year in the path. It rejects redirects, custom ports, query strings and arbitrary addresses. ASX candidates require independent matching through the company’s announcement listing. The agent earns document credit after the complete PDF reaches storage. A research note alone does not close a document request.
 
+### Direct uploads from trusted agents
+
+Under **Workspace → Agents**, select **Allow uploads** for a trusted agent number. New agents have link access only. Refresh MCP tools with the same token that queued the issuer link. The agent can now download a permitted public issuer report at any hour, check the company and year, and call `upload_pdf`. ASX submissions remain on the independent verification path. Do not give agents a workspace PIN or storage credentials.
+
+Run `python3 upload-report.py SYMBOL YEAR "ISSUER_URL" report.pdf --token-file /private/path/to/token` for each queued report. The client sends up to 4,500,000 raw bytes per call. Use a smaller `--chunk-size` for restrictive hosts. Restart interrupted transfers from zero. A matching stored digest returns a receipt without another write. The server accepts up to 80 MB per report and checks agent ownership, URL, size, PDF markers, SHA-256 and duplicates before saving privately. These checks cannot prove publisher authenticity. Only approve agents you trust to supply original files. **Disable uploads** removes that permission.
+
 The PIN-protected Agents page shows all-time counts by agent number. Tool calls include registration and work requests, including unsuccessful submissions. Only filed notes count towards the review totals. MCP submissions publish immediately under **Companies** and **Evidence & coverage**, including older submissions. Each note carries its year, source when supplied, date, agent number and review status. The operator can inspect the nickname and model under **Workspace → Host**. Checking a note confirms it. Discarding it removes it from the directory and collection export while retaining the audit record. A report note does not create board seats or change network scores. The MCP tool retains its original name `insert_for_review` for existing clients.
 
 ## Automatic collection pilot

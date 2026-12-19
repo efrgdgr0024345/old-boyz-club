@@ -756,6 +756,70 @@ final class Pilot {
     }
 
     // A PIN-authenticated operator may run the same reader on another trusted machine.
+    // Only called after AgentGate has checked the active token and upload grant.
+    public function uploadPdf(string $key,array $args): array {
+        $symbol=$args['symbol']??null;
+        $year=$args['year']??null;
+        $digest=$args['sha256']??null;
+        $total=$args['bytes']??null;
+        $offset=$args['offset']??null;
+        $chunk=$args['data']??null;
+        $url=$args['pdf']??null;
+        if (!is_string($symbol) || !is_int($year) || !is_string($url) || !PilotSource::issuerPdf($url,$symbol,$year)
+            || !is_string($digest) || !preg_match('/^[a-f0-9]{64}$/D',$digest)
+            || !is_int($total) || $total<10 || $total>80000000 || !is_int($offset) || $offset<0
+            || !is_string($chunk) || strlen($chunk)>6000000 || ($raw=base64_decode($chunk,true))===false
+            || $raw==='' || $offset>$total-strlen($raw) || (!$offset && !str_starts_with($raw,'%PDF-'))) {
+            throw new RuntimeException('Invalid issuer PDF, digest, offset or chunk.');
+        }
+        $lock=fopen($this->home.'/coverage.lock','c');
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
+        try {
+            $job=$this->sql("SELECT j.* FROM jobs j JOIN agent_intake i ON j.agent_note=i.id
+                WHERE j.symbol=? AND j.year=? AND j.place>0 AND j.pdf=? AND i.key_id=? AND i.status!='discarded'",
+                [$symbol,$year,$url,$key])->fetch();
+            if (!$job) throw new RuntimeException('Submit the matching issuer link with this agent first.');
+            $receipt=['stored'=>true,'symbol'=>$symbol,'year'=>$year,'sha256'=>$digest,'bytes'=>$total];
+            if ($job['object'] && $job['digest']===$digest) return $receipt;
+            if ($job['object'] || $job['stage']!=='archive' || $job['status']!=='pending' || $job['digest']) {
+                throw new RuntimeException('Report is no longer awaiting upload.');
+            }
+            if (!$this->canStore()) throw new RuntimeException('Private storage unavailable.');
+            // Remove abandoned chunks even if the scheduled worker finished the job.
+            if (!$offset) foreach (glob($this->home.'/upload-*.part') ?: [] as $part) {
+                if (!is_link($part) && filemtime($part)<time()-86400) unlink($part);
+            }
+            $file=$this->home.'/upload-'.(int)$job['agent_note'].'.part';
+            if (is_link($file)) throw new RuntimeException('Unsafe staging file.');
+            if ($offset && (!is_file($file) || filesize($file)!==$offset)) throw new RuntimeException('Unexpected offset. Restart at zero.');
+            if (file_put_contents($file,$raw,$offset?FILE_APPEND:0)!==strlen($raw)) throw new RuntimeException('Staging failed.');
+            chmod($file,0600);
+            $next=$offset+strlen($raw);
+            if ($next<$total) return ['stored'=>false,'offset'=>$next];
+            clearstatcache(true,$file);
+            try {
+                if (filesize($file)!==$total || !hash_equals($digest,hash_file('sha256',$file))
+                    || $this->sql('SELECT 1 FROM jobs WHERE digest=?',[$digest])->fetchColumn()) {
+                    throw new RuntimeException('Duplicate or mismatched report checksum.');
+                }
+                $object=$this->storeFile($file,$digest,$job);
+                $this->db->beginTransaction();
+                $updated=$this->sql("UPDATE jobs SET stage='extract',status='pending',reason=NULL,object=?,digest=?,archive_after=0,checked=?
+                    WHERE year=? AND place=? AND agent_note=? AND object IS NULL AND stage='archive'",
+                    [$object,$digest,time(),$year,$job['place'],$job['agent_note']]);
+                if ($updated->rowCount()!==1) throw new RuntimeException('Report changed during upload.');
+                $this->sql("INSERT INTO events VALUES(?,?,'archive','pending','Agent MCP upload',?,?,?,?)",
+                    [$year,$job['place'],time(),$url,$digest,$total]);
+                $this->sql("UPDATE run SET state='running' WHERE state='finished'");
+                $this->db->commit();
+                return $receipt;
+            } finally {
+                if ($this->db->inTransaction()) $this->db->rollBack();
+                unlink($file);
+            }
+        } finally { fclose($lock); }
+    }
+
     public function acceptReading(int $year,int $place,array $result): void {
         $answer=RemoteRead::ready($result);
         $lock=fopen($this->home.'/coverage.lock','c');

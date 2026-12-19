@@ -283,6 +283,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'Agent 01' in activity and 'Awaiting review' in activity
         for hidden in [bearer,identity['key_id'],'Payroll Ned','private-model','backstory','nickname','signup','Bearer']:
             assert hidden not in activity
+        assert 'upload_pdf' not in [t['name'] for t in tools]
+        request('?agents=1',access='allow_upload',agent=1,csrf='bad',status=403)
+        assert 'Uploads enabled' in request('?agents=1',access='allow_upload',agent=1,csrf=csrf)
+        assert 'upload_pdf' in [t['name'] for t in rpc('tools/list',bearer=bearer)['result']['tools']]
+        assert 'Links only' in request('?agents=1',access='deny_upload',agent=1,csrf=csrf)
         assert 'Stopped' in request('?agents=1',access='stop',csrf=csrf)
         rpc('initialize',status=403)
         rpc('tools/call',dict(name='list_missing'),bearer,status=403)
