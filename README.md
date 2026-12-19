@@ -14,7 +14,7 @@ Use **Refresh counts** to read the latest data. The installed site's collection 
 
 ### Processing and reviewing PDFs
 
-Use **Workspace → Progress → Process new PDFs** while signed in on the installed site. This button works through already linked annual reports, one archive or extraction step per request. It prioritises stored reports and pending reader replies. Leave the tab open for automatic steps during the collection window. Outside that window click once per step. Stop after this step ends the browser batch only. The scheduled crawler keeps its own state. Limits, storage checks, worker locks and cooldowns still apply.
+Use **Workspace → Progress → Process new PDFs** while signed in on the installed site. This button works through already linked annual reports, one archive or extraction step per request. It prioritises stored reports and pending reader replies. Keep the tab open. Stored reports are read around the clock without spending any external transfer quota. Pending remote reads are polled every three seconds. Outside the collection window a signed-in operator can start one linked download per click, followed immediately by extraction. Stop after this step ends the browser batch only. The scheduled crawler keeps its own state. Limits, storage checks, worker locks and cooldowns still apply.
 
 **Agent review** lists failed reads, rejected downloads and rosters missing requested fields. Follow a company-year link to inspect the original job, check the evidence trail or retry a specific report. Fix reader authentication and storage issues under Host. A corrected read clears the failure automatically and any missing fields stay flagged. The private collection JSON export includes the feedback history for parser maintenance.
 
@@ -36,7 +36,7 @@ Select a company and year for the original holdings, ASX search, report link, PD
 
 [![Company coverage across three years and selected evidence](crawler.png)](STORAGE.md)
 
-Keep the page open while signed in or configure this cron entry under the same hosting account after installation. Replace the path with the installed loader. The worker records every scheduled call, even when idle. Automatic discovery runs on weekdays from 09:00 to 17:00 Australia/Sydney, with at least 60 seconds between transfers, up to 80 requests and 20 PDF operations daily. Only a signed-in operator can explicitly finish an already linked document outside this window. **Pause** lets the current transfer finish. **Resume** continues unfinished work. **Retry gaps** explicitly retries failed steps and can download failed PDFs again.
+Keep the page open while signed in or configure this cron entry under the same hosting account after installation. Replace the path with the installed loader. The worker records every scheduled call, even when idle. Automatic discovery runs on weekdays from 09:00 to 17:00 Australia/Sydney, with at least 60 seconds between transfers, up to 80 external requests and 20 external PDF transfers daily. Reading an archived copy uses neither quota. Only a signed-in operator can explicitly finish an already linked document outside this window. **Pause** lets the current transfer finish. **Resume** continues unfinished work. **Retry gaps** explicitly retries failed steps and can download failed PDFs again.
 
 ```cron
 * * * * * php /path/to/loader.php --crawl

@@ -622,6 +622,12 @@ final class Pilot {
         try {
             $run=$this->sql('SELECT * FROM run')->fetch();
             if ($action==='step' && $run['state']!=='running') return;
+            // A stored report needs neither an issuer request nor an external transfer slot.
+            if ($action==='step' && ($stored=$this->nextStored())) {
+                $this->process($stored);
+                $this->finishIfIdle();
+                return;
+            }
             if ($action!=='start' && $run['pause_until']>time()) { $this->paceNote='Source cooldown.'; return; }
             if ($action==='retry') $this->sql("UPDATE jobs SET status='pending' WHERE status='gap'");
             if ($action!=='step') {
@@ -654,12 +660,24 @@ final class Pilot {
                 $this->markPace($pdf);
                 $this->process($job);
             }
-            if (!$this->sql("SELECT COUNT(*) FROM jobs WHERE status IN ('pending','running')")->fetchColumn()) {
-                $this->sql("UPDATE run SET state='finished' WHERE state='running'");
-            }
+            $this->finishIfIdle();
         } finally { fclose($lock); }
     }
+
+    private function finishIfIdle(): void {
+        if (!$this->sql("SELECT 1 FROM jobs WHERE status IN ('pending','running') LIMIT 1")->fetchColumn()) {
+            $this->sql("UPDATE run SET state='finished' WHERE state='running'");
+        }
+    }
+
+    public function nextStored(): ?array {
+        return $this->sql("SELECT * FROM jobs WHERE place>0 AND stage='extract' AND object<>'' AND pdf<>''
+            AND status IN ('pending','running')
+            ORDER BY remote IS NOT NULL DESC,year DESC,place LIMIT 1")->fetch() ?: null;
+    }
+
     public function nextJob(bool $discoveryOnly=false): ?array {
+        if (!$discoveryOnly && ($stored=$this->nextStored())) return $stored;
         $filter=$discoveryOnly ? " AND stage NOT IN ('archive','extract')" : '';
         return $this->sql("SELECT * FROM jobs WHERE status IN ('pending','running') $filter
             ORDER BY CASE WHEN remote IS NOT NULL THEN 0 WHEN stage IN ('archive','extract') THEN 1
@@ -667,28 +685,28 @@ final class Pilot {
     }
 
     private const READY_PDF = "place>0 AND pdf<>'' AND stage IN ('archive','extract')
-        AND status IN ('pending','running') AND COALESCE(archive_after,0)<=?";
+        AND status IN ('pending','running') AND (object<>'' OR COALESCE(archive_after,0)<=?)";
 
     public function readyPdfs(): int {
         return (int)$this->sql('SELECT COUNT(*) FROM jobs WHERE '.self::READY_PDF,[time()])->fetchColumn();
     }
 
     // Explicit operator action only. Pick the next eligible step under the same lock as cron.
-    public function processNextPdf(): array {
-        return $this->documentStep(null,null);
+    public function processNextPdf(bool $automatic=false): array {
+        return $this->documentStep(null,null,$automatic);
     }
 
     public function finishDocument(int $year,int $place): void {
         $this->documentStep($year,$place);
     }
 
-    private function documentStep(?int $year,?int $place): array {
+    private function documentStep(?int $year,?int $place,bool $automatic=false): array {
         $lock=fopen($this->home.'/coverage.lock','c');
         if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
         try {
             if ($year===null) {
                 $job=$this->sql('SELECT * FROM jobs WHERE '.self::READY_PDF."
-                    ORDER BY remote IS NOT NULL DESC, object IS NOT NULL DESC, year DESC,place LIMIT 1",[time()])->fetch();
+                    ORDER BY COALESCE(object,'')<>'' DESC, remote IS NOT NULL DESC, year DESC,place LIMIT 1",[time()])->fetch();
                 if (!$job) return ['message'=>'No new PDFs waiting.','remaining'=>0,'continue'=>false];
             } else {
                 $job=$this->sql("SELECT * FROM jobs WHERE year=? AND place=? AND place>0 AND pdf IS NOT NULL
@@ -696,12 +714,15 @@ final class Pilot {
             }
             if (!$job) throw new RuntimeException('No document ready for storage.');
             if (!$this->canStore()) throw new RuntimeException('Configure private PDF storage under Host first.');
-            if ($this->sql('SELECT pause_until FROM run')->fetchColumn()>time()) throw new RuntimeException('Source cooldown.');
-            $r=$this->paceRow();
-            if ($r['external_count']>=80 || $r['pdf_count']>=20) throw new RuntimeException('Daily transfer limit reached.');
-            if ($r['next_external']>time()) throw new RuntimeException('Wait for the next transfer window.');
             $job['stage']=$job['object']?'extract':'archive';
-            $this->markPace(true);
+            if ($job['stage']==='archive') {
+                if ($this->sql('SELECT pause_until FROM run')->fetchColumn()>time()) throw new RuntimeException('Source cooldown.');
+                if ($automatic && ($why=$this->blocked(true))) throw new RuntimeException($why);
+                $r=$this->paceRow();
+                if ($r['external_count']>=80 || $r['pdf_count']>=20) throw new RuntimeException('Daily transfer limit reached.');
+                if ($r['next_external']>time()) throw new RuntimeException('Wait for the next transfer window.');
+                $this->markPace(true);
+            }
             $this->process($job);
             $result=$this->sql('SELECT status,reason,stage FROM jobs WHERE year=? AND place=?',[$job['year'],$job['place']])->fetch();
             $failed=$result['status']==='gap' || $result['stage']==='search';
@@ -712,11 +733,23 @@ final class Pilot {
                 default=>'PDF stored. Extraction pending.'
             };
             $remaining=$this->readyPdfs();
-            // A single signed-in step is allowed out of hours. Background steps follow the collection window.
-            $hold=$this->blocked(true);
-            if ($hold==='Waiting for the next minute.') $hold=null;
+            $stored=$this->nextStored();
+            $hold=null;
+            $delay=0;
+            if ($stored) {
+                // Poll a pending remote activation gently. New reads can start immediately.
+                if ($stored['remote']) $delay=3;
+            } elseif ($remaining && !$failed) {
+                $hold=$this->sql('SELECT pause_until FROM run')->fetchColumn()>time()
+                    ? 'Source cooldown.' : $this->blocked(true);
+                if ($hold==='Waiting for the next minute.') {
+                    $hold=null;
+                    $delay=max(0,(int)$this->paceRow()['next_external']-time());
+                }
+                if ($hold) $hold='External downloads paused. '.$hold;
+            }
             return ['message'=>$job['symbol'].' '.$job['year'].' · '.$message,'remaining'=>$remaining,
-                'hold'=>$hold,'continue'=>$remaining>0 && !$failed && !$hold];
+                'delay'=>$delay,'hold'=>$hold,'continue'=>$remaining>0 && !$failed && !$hold];
         } finally { fclose($lock); }
     }
 
@@ -773,6 +806,10 @@ final class Pilot {
             if ($this->limitsLive() && in_array($stage,['archive','extract'],true) && !$this->canStore()) {
                 throw new RuntimeException('Configure private PDF storage before processing.');
             }
+            if ($stage==='extract' && $job['object'] && $this->limitsLive()
+                && $job['object']!==ReportStore::objectKey((int)$year,$job['symbol'],(string)$job['digest'])) {
+                throw new RuntimeException('Stored report identity or checksum mismatch.');
+            }
             $reader=$this->remoteCaller();
             // An explicitly injected reader takes precedence, including on development hosts with Poppler.
             if ($stage==='extract' && ($this->remote!==null || !pdfReader())) {
@@ -782,7 +819,8 @@ final class Pilot {
                 if ($job['object'] && ReportStore::configured($this->home)) {
                     $savedUrl=ReportStore::url(ReportStore::load($this->home),$job['object']);
                 }
-                $answer=$reader($pending,$url,$savedUrl);
+                // Never let a legacy reader fall back to fetching an issuer URL for a stored job.
+                $answer=$reader($pending,$job['object']?'':$url,$savedUrl);
                 if (($answer['state'] ?? '')==='wait') {
                     if (!preg_match('/^[0-9a-f]{32}$/D',$answer['id'] ?? '')) throw new RuntimeException('The reader job id was not valid.');
                     $status='running';

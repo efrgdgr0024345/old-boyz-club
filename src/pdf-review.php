@@ -107,17 +107,19 @@ final class PdfReview {
 function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
     $queue=PdfReview::queue($pilot->db);
     $ready=$pilot->readyPdfs();
+    $stored=(int)$pilot->sql("SELECT COUNT(*) FROM jobs WHERE place>0 AND stage='extract'
+        AND pdf<>'' AND object<>'' AND status IN ('pending','running')")->fetchColumn();
     $partial=count(array_filter($queue,fn($item)=>$item['issue']==='Partial director data'));
 ?>
 <section class="panel pdf-review" id="pdf-review" aria-labelledby="pdf-title">
 <div class="project-head">
-<div><div class="overline">Report processing</div><h2 id="pdf-title"><?=$ready?> new PDF<?=$ready===1?'':'s'?> waiting</h2></div>
+<div><div class="overline">Report processing</div><h2 id="pdf-title"><?=$ready?> new PDF<?=$ready===1?'':'s'?> waiting<small><?=$stored?> stored for reading · <?=$ready-$stored?> awaiting download</small></h2></div>
 <div class="buttons">
 <button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf?'':'disabled'?>>Process new PDFs</button>
 <button type="button" class="secondary" id="stop-pdfs" hidden>Stop after this step</button>
 </div>
 </div>
-<p>Keep this tab open. Each step stores a linked PDF or reads a stored copy. During Sydney business hours the next step runs after a minute. Outside those hours, each click runs one step. A failure stops this batch.</p>
+<p>Keep this tab open. Stored PDFs are read immediately, day or night. External downloads are spaced at least a minute apart. Outside Sydney business hours, a click can fetch one linked PDF and start reading it. A failure stops this batch.</p>
 <p id="pdf-status" role="status"></p>
 <details id="pdf-issues">
 <summary>Agent review · <?=count($queue)-$partial?> failed or unusable · <?=$partial?> partial</summary>
@@ -162,12 +164,12 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
       finish();
     } else stop.disabled = true;
   };
-  async function step() {
+  async function step(automatic = false) {
     timer = null;
     status.textContent = 'Processing the next PDF step…';
     try {
       const response = await fetch('?crawler=1', {method:'POST', redirect:'error',
-        body:new URLSearchParams({task:'process_pdf',csrf:start.dataset.csrf})});
+        body:new URLSearchParams({task:'process_pdf',csrf:start.dataset.csrf,automatic:automatic?'1':'0'})});
       const result = await response.json();
       status.textContent = result.message + (result.remaining == null ? '' : ' Waiting: ' + result.remaining + '.')
         + (result.remaining && result.hold ? ' ' + result.hold : '');
@@ -182,8 +184,8 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
         current.replaceWith(next);
       }
       if (result.continue && !stopped) {
-        status.textContent += ' Next step in one minute.';
-        timer = setTimeout(step,60000);
+        if (result.delay) status.textContent += ' Next step in ' + result.delay + ' seconds.';
+        timer = setTimeout(() => step(true),result.delay * 1000);
       } else {
         finish();
         if (stopped) status.textContent += ' Stopped.';

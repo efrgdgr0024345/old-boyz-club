@@ -53,7 +53,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         if ($action==='process_pdf') {
             header('Content-Type: application/json');
             header('Cache-Control: no-store');
-            try { $result=$db->processNextPdf(); }
+            try { $result=$db->processNextPdf(($_POST['automatic']??'')==='1'); }
             catch (RuntimeException $error) {
                 http_response_code(409);
                 $result=['continue'=>false,'message'=>$error instanceof PDOException?'Storage unavailable.':$error->getMessage()];
@@ -100,7 +100,8 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         $db->command($action);
         if (isset($_GET['tick'])) {
             header('Content-Type: application/json');
-            echo json_encode(['state'=>$db->state()]);
+            $stored=$db->nextStored();
+            echo json_encode(['state'=>$db->state(),'delay'=>$stored ? ($stored['remote']?3:0) : 60]);
             return;
         }
         header('Location: ?crawler=1',true,303);
@@ -239,13 +240,13 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
 <?php if ($worker): ?>
 <section class="c-panel"><h2>Document collection</h2>
 <p><b><?=$stored?> full PDFs stored</b> · <?=$found?> attendance tables read · <?=count(array_filter($jobs,fn($j)=>$j['pdf'] && !$j['object']))?> linked without a stored copy</p>
-<p>Automatic discovery runs Monday to Friday, 9 am–5 pm Sydney time.
+<p>Stored reports can be read at any time. Automatic discovery runs Monday to Friday, 9 am–5 pm Sydney time.
 Last cron call: <?=$worker['last_cron'] ? gmdate('j M Y H:i:s',$worker['last_cron']).' UTC · '.e($worker['message']??'') : 'No call recorded since this update'?>.</p>
 <?php if ($running && !$db->blocked(false) && time()-(int)$worker['last_cron']>300): ?>
 <p class="c-warning">No scheduled call in the last five minutes. Check the hosting account’s cron command and PHP error log.</p>
 <?php endif ?>
 <?php if (!ReportStore::configured($home)): ?><p class="c-warning">Set up private PDF storage under Host to archive and process reports.</p><?php endif ?>
-<?php if ($running && $why=$db->blocked(in_array($next['stage']??'',['archive','extract'],true))): ?><p><?=e($why)?></p><?php endif ?>
+<?php if ($running && empty($next['object']) && $why=$db->blocked(in_array($next['stage']??'',['archive','extract'],true))): ?><p><?=e($why)?></p><?php endif ?>
 </section>
 <?php endif ?>
 <div class="c-stats">
@@ -358,7 +359,7 @@ if ($openYears && $current['status']!=='gap'): ?>
 <span><?=e($event['reason'] ?: number_format($event['bytes']).' bytes')?></span></div>
 <?php endforeach ?></details><?php endif ?>
 </main>
-<?php if ($running && $until<=time() && !$db->blocked(false)): ?>
+<?php if ($running && (!empty($next['object']) || ($until<=time() && !$db->blocked(false)))): ?>
 <script nonce="<?=e($nonce)?>">
 (async()=>{
     try {
@@ -366,7 +367,9 @@ if ($openYears && $current['status']!=='gap'): ?>
             const body=new FormData(document.querySelector('.c-action'));
             body.set('task','step');
             const result=await fetch('?crawler=1&tick=1',{method:'POST',body});
-            if (!result.ok || !(await result.json()).state) throw Error();
+            if (!result.ok) throw Error();
+            const tick=await result.json();
+            if (!tick.state) throw Error();
             const response=await fetch(location.href,{cache:'no-store'});
             const next=new DOMParser().parseFromString(await response.text(),'text/html').getElementById('coverage');
             if (!response.ok || !next) throw Error();
@@ -379,7 +382,7 @@ if ($openYears && $current['status']!=='gap'): ?>
             current.replaceWith(next);
             if (focus>=0) next.querySelectorAll('a,button,summary')[focus]?.focus({preventScroll:true});
             if (!next.querySelector('button[value=pause]')) return;
-            await new Promise(resolve=>setTimeout(resolve,60000));
+            await new Promise(resolve=>setTimeout(resolve,tick.delay*1000));
         }
     } catch {
         document.getElementById('task').textContent='Progress unavailable. Reload to verify the session and saved status.';
