@@ -95,10 +95,18 @@ final class PilotSource {
 
     static function issuerPdf(string $url,string $symbol,int $year): bool {
         $host=self::ISSUERS[$symbol]??'';
-        return $host!=='' && str_starts_with($url,'https://'.$host.'/')
-            && preg_match('~^https://[a-z0-9.-]+/[a-zA-Z0-9_./%-]+\.[pP][dD][fF]$~D',$url)
-            && !str_contains($url,'..') && !preg_match('/%(?!20)/',$url)
-            && str_contains($url,(string)$year) && preg_match('/annual[-_. ]*(?:integrated[-_ ]*)?report/i',str_replace('%20',' ',$url));
+        if ($host==='' || !str_starts_with($url,'https://'.$host.'/')) return false;
+        // Wesfarmers publishes the Appendix 4E with the report. Only this
+        // literal suffix may contain parentheses. Keep the original URL for storage.
+        $path=$symbol==='WES' ? str_replace('-(including-appendix-4e)','',$url) : $url;
+        if (!preg_match('~^https://[a-z0-9.-]+/[a-zA-Z0-9_./%-]+\.pdf$~iD',$path)
+            || str_contains($path,'..') || preg_match('/%(?!20)/',$path) || !str_contains($path,(string)$year)) return false;
+        if (preg_match('/annual[-_. ]*(?:integrated[-_ ]*)?report/i',str_replace('%20',' ',$path))) return true;
+        return match ($symbol) {
+            'NAB'=>preg_match("~^$year-annual-financial-report(?:-pdf)?\.pdf$~iD",basename($path))===1,
+            'TLS'=>preg_match("~^(?:[0-9]{4}-)?TEL-AR-$year-(?:Pages-FINAL|FINAL-Singles)\.pdf$~iD",basename($path))===1,
+            default=>false
+        };
     }
 
     static function fetchIssuer(string $url,string $symbol,int $year,string $file): void {

@@ -458,7 +458,7 @@ final class AgentGate {
                     'method'=>['type'=>'string','minLength'=>10,'maxLength'=>500],
                     'finding'=>['type'=>'string','minLength'=>10,'maxLength'=>700]
                 ],'required'=>['report','method','finding'],'additionalProperties'=>false]],
-            ['name'=>'submit_document','description'=>'Queue a direct HTTPS annual report PDF. Use issuer_host with annual report and year in the path, or an ASX announcement link to cross-check. No redirects or query strings. Use upload_pdf when enabled. Otherwise wait for site collection.',
+            ['name'=>'submit_document','description'=>'Queue a direct HTTPS annual report PDF. Use issuer_host with annual report and year in the path (also NAB annual-financial-report, Telstra TEL-AR and Wesfarmers Appendix 4E), or an ASX announcement link to cross-check. No redirects or query strings. Use upload_pdf when enabled. Otherwise wait for site collection.',
                 'inputSchema'=>['type'=>'object','properties'=>['symbol'=>['type'=>'string'],'year'=>['type'=>'integer'],'pdf'=>['type'=>'string','maxLength'=>300]],'required'=>['symbol','year','pdf'],'additionalProperties'=>false]],
             ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. The note and link publish immediately with your agent number. Operators can check or discard them later.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
         ];

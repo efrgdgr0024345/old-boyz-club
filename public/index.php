@@ -1449,10 +1449,18 @@ final class PilotSource {
 
     static function issuerPdf(string $url,string $symbol,int $year): bool {
         $host=self::ISSUERS[$symbol]??'';
-        return $host!=='' && str_starts_with($url,'https://'.$host.'/')
-            && preg_match('~^https://[a-z0-9.-]+/[a-zA-Z0-9_./%-]+\.[pP][dD][fF]$~D',$url)
-            && !str_contains($url,'..') && !preg_match('/%(?!20)/',$url)
-            && str_contains($url,(string)$year) && preg_match('/annual[-_. ]*(?:integrated[-_ ]*)?report/i',str_replace('%20',' ',$url));
+        if ($host==='' || !str_starts_with($url,'https://'.$host.'/')) return false;
+        // Wesfarmers publishes the Appendix 4E with the report. Only this
+        // literal suffix may contain parentheses. Keep the original URL for storage.
+        $path=$symbol==='WES' ? str_replace('-(including-appendix-4e)','',$url) : $url;
+        if (!preg_match('~^https://[a-z0-9.-]+/[a-zA-Z0-9_./%-]+\.pdf$~iD',$path)
+            || str_contains($path,'..') || preg_match('/%(?!20)/',$path) || !str_contains($path,(string)$year)) return false;
+        if (preg_match('/annual[-_. ]*(?:integrated[-_ ]*)?report/i',str_replace('%20',' ',$path))) return true;
+        return match ($symbol) {
+            'NAB'=>preg_match("~^$year-annual-financial-report(?:-pdf)?\.pdf$~iD",basename($path))===1,
+            'TLS'=>preg_match("~^(?:[0-9]{4}-)?TEL-AR-$year-(?:Pages-FINAL|FINAL-Singles)\.pdf$~iD",basename($path))===1,
+            default=>false
+        };
     }
 
     static function fetchIssuer(string $url,string $symbol,int $year,string $file): void {
@@ -2895,7 +2903,7 @@ final class AgentGate {
                     'method'=>['type'=>'string','minLength'=>10,'maxLength'=>500],
                     'finding'=>['type'=>'string','minLength'=>10,'maxLength'=>700]
                 ],'required'=>['report','method','finding'],'additionalProperties'=>false]],
-            ['name'=>'submit_document','description'=>'Queue a direct HTTPS annual report PDF. Use issuer_host with annual report and year in the path, or an ASX announcement link to cross-check. No redirects or query strings. Use upload_pdf when enabled. Otherwise wait for site collection.',
+            ['name'=>'submit_document','description'=>'Queue a direct HTTPS annual report PDF. Use issuer_host with annual report and year in the path (also NAB annual-financial-report, Telstra TEL-AR and Wesfarmers Appendix 4E), or an ASX announcement link to cross-check. No redirects or query strings. Use upload_pdf when enabled. Otherwise wait for site collection.',
                 'inputSchema'=>['type'=>'object','properties'=>['symbol'=>['type'=>'string'],'year'=>['type'=>'integer'],'pdf'=>['type'=>'string','maxLength'=>300]],'required'=>['symbol','year','pdf'],'additionalProperties'=>false]],
             ['name'=>'insert_for_review','description'=>'Add a note to a missing company-year. The server sets the flag to added by agent and records this token key, nickname and model. The note and link publish immediately with your agent number. Operators can check or discard them later.','inputSchema'=>['type'=>'object','properties'=>['year'=>['type'=>'integer'],'symbol'=>['type'=>'string'],'note'=>['type'=>'string'],'pdf'=>['type'=>'string'],'model'=>['type'=>'string']],'required'=>['year','symbol','note'],'additionalProperties'=>false]],
         ];

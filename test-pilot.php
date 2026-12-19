@@ -7,6 +7,21 @@ require __DIR__.'/public/index.php';
 function expectPilot(bool $result): void {
     if (!$result) throw new RuntimeException('Failed check at '.debug_backtrace()[0]['line']);
 }
+$issuerCases=[
+    ['WES',2024,'2024-annual-report-(including-appendix-4e).pdf'],
+    ['TLS',2021,'0821-TEL-AR-2021-FINAL-Singles.pdf'],
+    ['TLS',2022,'TEL-AR-2022-Pages-FINAL.pdf'],
+    ['NAB',2019,'2019-annual-financial-report-pdf.pdf'],
+    ['NAB',2021,'2021-annual-financial-report.pdf']
+];
+foreach ($issuerCases as [$ticker,$year,$file]) {
+    $prefix='https://'.PilotSource::ISSUERS[$ticker].'/reports/';
+    expectPilot(PilotSource::issuerPdf($prefix.$file,$ticker,$year));
+    expectPilot(!PilotSource::issuerPdf($prefix.$file,$ticker,$year+1));
+    foreach (['../','%2F','(other)'] as $bad) expectPilot(!PilotSource::issuerPdf($prefix.$bad.$file,$ticker,$year));
+    expectPilot(!PilotSource::issuerPdf($prefix.$file.'?next=1',$ticker,$year));
+    expectPilot(!PilotSource::issuerPdf('https://www.bhp.com/'.$file,'BHP',$year));
+}
 function holdings(string $day): string {
     $csv='Fund Holdings as of '.date('d-M-Y',strtotime($day))."\n";
     for ($i=100;$i<260;$i++) $csv.="A$i,Company $i,Sector,Equity,$i,1.2,,,,,ASX - All Markets\n";
