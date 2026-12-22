@@ -380,3 +380,9 @@ body:has(.ref.open){overflow:hidden}
  .event-list li{gap:8px}
  .meter-label{font-size:13px}
 }
+
+.hours-control{display:flex;align-items:center;gap:16px;margin-top:18px;padding-top:16px;border-top:1px solid #39605f;font-size:13px;color:#d9ede6}
+#override-hours{flex:none;background:transparent;border-color:#ebc588;color:#ffdb9f;padding:10px 15px;font-size:14px}
+#override-hours:hover,#override-hours[aria-pressed=true]{background:#ffdb9f;color:#513311}
+.hours-control:has([aria-pressed=true]){color:#ffdb9f}
+@media(max-width:710px){.hours-control{align-items:stretch;flex-direction:column;gap:10px}}

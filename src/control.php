@@ -16,6 +16,8 @@ function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
     $stamp=static fn(int $time)=>(new DateTimeImmutable('@'.$time))->setTimezone($zone)->format('j M · H:i:s');
     if ($hold==='Source cooldown.') {
         $hold.=' Retry after '.$stamp($run['pause_until']).' Sydney time.';
+    } elseif ($hold && !$delay && $pilot->overrideHours) {
+        $hold.=' Daily limits reset at midnight Sydney time.';
     } elseif ($hold && !$delay) {
         $local=(new DateTimeImmutable('@'.$now))->setTimezone($zone);
         $opens=$local->setTime(9,0);
@@ -40,6 +42,10 @@ function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
 <button type="button" id="start-work" data-csrf="<?=e($csrf)?>" disabled>Start collection</button>
 <button type="button" id="stop-work" hidden>Stop collection</button>
 </div>
+</div>
+<div class="hours-control">
+<button type="button" id="override-hours" aria-pressed="false" aria-describedby="hours-note" disabled>Override hours &amp; run</button>
+<span id="hours-note">Run this tab outside Sydney working hours, including weekends. Daily limits, request spacing and cooldowns still apply.</span>
 </div>
 <div class="control-foot"><span>Keep this tab open and signed in. Stop pauses the shared queue after the current step.</span>
 <span id="updated">Updated <?=$stamp($now)?> Sydney</span></div>
@@ -80,7 +86,7 @@ function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
 <div class="meter-label"><span><?=$label?></span><b><?=$used?> / <?=$limit?></b></div>
 <progress aria-label="<?=e($label)?>" max="<?=$limit?>" value="<?=$used?>"></progress>
 <?php endforeach ?>
-<small>Downloads run Mon–Fri, 9 am–5 pm Sydney time, at least one minute apart. Stored PDFs can be read anytime.</small>
+<small><?=$pilot->overrideHours?'Hours override active in this tab.':'Standard hours are Mon–Fri, 9 am–5 pm Sydney time.'?> Downloads are at least one minute apart. Stored PDFs can be read anytime.</small>
 <div class="schedule">
 <b>Server scheduler</b>
 <div class="<?=$recent?'':'late'?>"><?=$recent?'Recent check-in':($worker['last_cron']?'No check-in for over 5 minutes':'No check-in recorded')?></div>

@@ -45,8 +45,15 @@ expectPilot(PilotPace::decision($at,0,0,0,true)===null);
 foreach (['-1 minute','+8 hours','-1 day'] as $offset) expectPilot(str_starts_with(PilotPace::decision($at->modify($offset),0,0,0,true),'Outside'));
 expectPilot(PilotPace::decision($at,$at->getTimestamp()+5,0,0,true)!==null);
 expectPilot(PilotPace::decision($at,0,80,0,false)!==null);
-expectPilot(PilotPace::decision($at,0,0,20,true)==='Daytime PDF limit reached.');
+expectPilot(PilotPace::decision($at,0,0,20,true)==='Daily PDF limit reached.');
 expectPilot(PilotPace::decision($at,0,0,20,false)===null);
+foreach (['-1 day','+8 hours','-1 minute'] as $offset) {
+    $closed=$at->modify($offset);
+    expectPilot(PilotPace::decision($closed,0,0,0,true,true)===null);
+    expectPilot(PilotPace::decision($closed,0,80,0,false,true)==='Daily request limit reached.');
+    expectPilot(PilotPace::decision($closed,0,0,20,true,true)==='Daily PDF limit reached.');
+    expectPilot(PilotPace::decision($closed,$closed->getTimestamp()+10,0,0,false,true)==='Waiting for the next minute.');
+}
 expectPilot(count(PilotSource::ranking(holdings('20171229')."-,Residual,Sector,Equity,0.06,0.00,,,,,ASX - All Markets\n",2017))===10);
 try {
     PilotSource::ranking(holdings('20171229')."-,Unknown,Sector,Equity,1000,3.00,,,,,ASX - All Markets\n",2017);
@@ -275,6 +282,14 @@ try {
         try { $daytime->processNextPdf(); expectPilot(false); }
         catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'Daily request')); }
         $storedOnly->sql('UPDATE pace SET external_count=0,pdf_count=0,next_external=0');
+        $override=new Pilot($storeHome,clock:$at->modify('+8 hours'));
+        $override->overrideHours=true;
+        expectPilot($override->workPlan()['hold']===null);
+        $override->sql('UPDATE run SET pause_until=?',[time()+900]);
+        expectPilot($override->workPlan()['hold']==='Source cooldown.');
+        $override->sql('UPDATE run SET pause_until=0');
+        expectPilot(str_starts_with($storedOnly->workPlan()['hold'],'Outside Sydney'));
+        unset($override);
         $before=$storedOnly->sql('SELECT * FROM pace')->fetch();
         foreach ([fn()=>$storedOnly->processNextPdf(),fn()=>$storedOnly->finishDocument(2025,2)] as $action) {
             try { $action(); expectPilot(false); }

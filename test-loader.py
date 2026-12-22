@@ -156,6 +156,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert progress.count(' companies" value=') == 20
         assert 'Collection control panel' in progress and 'id="start-work"' in progress and 'id="stop-work"' in progress
         monitor = request('?workspace=1&monitor=1')
+        assert 'id="override-hours"' in progress and 'aria-pressed="false"' in progress
+        override = request('?workspace=1&monitor=1&override_hours=1')
+        assert 'Hours override active in this tab.' in override and 'Outside Sydney' not in override
+        assert 'Hours override active in this tab.' not in monitor
         assert 'data-state="idle"' in monitor and 'No check-in recorded' in monitor
         assert 'Recent activity' in monitor and 'External requests' in monitor and 'PDF transfers' in monitor
         assert '<script' not in monitor and '<nav' not in monitor
@@ -170,6 +174,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert subprocess.check_output(["php", str(loader), "--crawl"]).strip()==b"paused"
         tick='?crawler=1&tick=1'
         request(tick,task='start',csrf='bad',status=403)
+        request(tick,task='step',override_hours='1',csrf='bad',status=403)
         for task,state in [('start','running'),('pause','paused'),('step','paused')]:
             result=json.loads(request(tick,task=task,csrf=token(crawler,'csrf')))
             assert result['state']==state and not result['busy']

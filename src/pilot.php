@@ -686,16 +686,19 @@ final class PilotPace {
         return null;
     }
 
-    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf): ?string {
-        if ($why=self::outsideHours($at)) return $why;
+    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf,bool $overrideHours=false): ?string {
+        if (!$overrideHours && ($why=self::outsideHours($at))) return $why;
         if ($requests>=80) return 'Daily request limit reached.';
-        if ($pdf && $pdfs>=20) return 'Daytime PDF limit reached.';
+        if ($pdf && $pdfs>=20) return 'Daily PDF limit reached.';
         if ($next>$at->getTimestamp()) return 'Waiting for the next minute.';
         return null;
     }
 }
 
 final class Pilot {
+    // Only the signed-in Workspace tab can opt a single step or its preview out of the schedule.
+    // This is never stored in SQLite or inherited by the scheduled worker.
+    public bool $overrideHours = false;
     public string $paceNote = '';
     public PDO $db;
     public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null, private ?DateTimeImmutable $clock = null) {
@@ -785,14 +788,14 @@ final class Pilot {
                         $this->markPace(true);
                         return;
                     }
-                    if ($why!=='Daytime PDF limit reached.') { $this->paceNote=$why; return; }
+                    if ($why!=='Daily PDF limit reached.') { $this->paceNote=$why; return; }
                 }
             }
             $job=$this->nextJob();
             if ($job) {
                 $pdf=in_array($job['stage'],['archive','extract'],true);
                 $why=$this->blocked($pdf);
-                if ($why==='Daytime PDF limit reached.') {
+                if ($why==='Daily PDF limit reached.') {
                     $alternate=$this->nextJob(true);
                     if ($alternate) { $job=$alternate; $pdf=false; $why=$this->blocked(false); }
                 }
@@ -823,14 +826,14 @@ final class Pilot {
         $delay=0;
         if (!$job) {
             $held=$this->canStore() ? $this->pendingArchive() : null;
-            if ($held && $this->blocked(true)!=='Daytime PDF limit reached.') {
+            if ($held && $this->blocked(true)!=='Daily PDF limit reached.') {
                 $job=$held;
                 $job['stage']='archive';
             } else {
                 $job=$this->nextJob();
             }
             $pdf=in_array($job['stage']??'',['archive','extract'],true);
-            if ($pdf && $this->blocked(true)==='Daytime PDF limit reached.' && ($alternate=$this->nextJob(true))) {
+            if ($pdf && $this->blocked(true)==='Daily PDF limit reached.' && ($alternate=$this->nextJob(true))) {
                 $job=$alternate;
                 $pdf=false;
             }
@@ -1210,7 +1213,7 @@ final class Pilot {
     public function blocked(bool $pdf): ?string {
         if (!$this->limitsLive()) return null;
         $r=$this->paceRow();
-        return PilotPace::decision($this->clock ?? new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf);
+        return PilotPace::decision($this->clock ?? new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf,$this->overrideHours);
     }
 
     private function markPace(bool $pdf): void {

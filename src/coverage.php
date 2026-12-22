@@ -97,6 +97,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             header('Location: '.ReportStore::url($config,$job['object']),true,303);
             return;
         }
+        $db->overrideHours=$action==='step' && isset($_GET['tick']) && ($_POST['override_hours']??'')==='1';
         $db->command($action);
         if (isset($_GET['tick'])) {
             header('Content-Type: application/json');
@@ -429,7 +430,10 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
 <a class="secondary" id="refresh-panel" href="?workspace=1">Refresh now</a>
 </div>
 <?php }
-    if ($pilot) collectionPanel($pilot,$pipeline,$csrf);
+    if ($pilot) {
+        $pilot->overrideHours=$fragment && $csrf!=='' && ($_GET['override_hours']??'')==='1';
+        collectionPanel($pilot,$pipeline,$csrf);
+    }
 ?>
 <h2>Project progress</h2>
 <p>Track the boards of the 500 largest ASX companies each year for 20+ years. The first milestone covers 2006–2025.</p>

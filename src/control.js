@@ -4,10 +4,19 @@
   const plan = () => el('work-plan').dataset;
   const error = el('control-error'), note = el('run-note'), label = el('run-label');
   let mode = 'idle', stopping = false, busy = false, timer, deadline = 0, stepStart = 0;
+  const hours = el('override-hours'), hoursNote = el('hours-note');
+  const normalHours = hoursNote.textContent;
+  let overrideHours = false;
   let pdfReady = !pdf.disabled;
 
   function controls() {
     const active = mode === 'collection', batch = mode === 'pdf';
+    hours.disabled = busy || stopping || batch || plan().queued === '0';
+    hours.setAttribute('aria-pressed', String(overrideHours));
+    hours.textContent = overrideHours ? 'Restore normal hours' : 'Override hours & run';
+    hoursNote.textContent = overrideHours
+      ? 'Hours override active in this tab. Stop or reload to reset. Daily limits, spacing and cooldowns still apply.'
+      : normalHours;
     start.hidden = active;
     start.disabled = busy || stopping || batch || plan().queued === '0';
     start.textContent = plan().state === 'running' ? 'Start in this tab' :
@@ -38,9 +47,11 @@
   }
 
   async function command(task) {
+    const body = new URLSearchParams({task, csrf:start.dataset.csrf});
+    if (task === 'step' && overrideHours) body.set('override_hours','1');
     const result = await fetch('?crawler=1&tick=1', {
       method:'POST', redirect:'error', cache:'no-store',
-      body:new URLSearchParams({task, csrf:start.dataset.csrf})
+      body
     });
     if (!result.headers.get('content-type')?.includes('application/json')) throw Error();
     const data = await result.json();
@@ -52,9 +63,14 @@
   }
 
   async function refresh() {
-    const response = await fetch('?workspace=1&monitor=1',{cache:'no-store',redirect:'error'});
+    const url = '?workspace=1&monitor=1' + (overrideHours ? '&override_hours=1' : '');
+    const response = await fetch(url,{cache:'no-store',redirect:'error'});
     const doc = new DOMParser().parseFromString(await response.text(),'text/html');
     if (!response.ok || doc.getElementById('start-work')?.dataset.csrf !== start.dataset.csrf) throw Error();
+    if (overrideHours && doc.getElementById('work-plan').dataset.state !== 'running') {
+      overrideHours = false;
+      return refresh();
+    }
     pdfReady = !doc.getElementById('process-pdfs').disabled;
     for (const selector of ['#work-plan','#updated','#collection-data','.project-goal','.project-grid','#pdf-title','#pdf-issues']) {
       const old = document.querySelector(selector), next = doc.querySelector(selector);
@@ -113,6 +129,7 @@
         if (mode === 'pdf') el('pdf-status').textContent += ' Batch stopped.';
         else await command('pause');
         mode = 'idle';
+        overrideHours = false;
         await refresh();
         stopping = false;
       }
@@ -129,6 +146,7 @@
       }
     } catch {
       const wasStopping = stopping;
+      overrideHours = false;
       mode = 'idle';
       stopping = false;
       show('Status unavailable', 'This tab has stopped sending work. The shared queue may still be enabled.');
@@ -140,6 +158,12 @@
     }
   }
 
+  hours.onclick = () => {
+    if (busy || stopping || mode === 'pdf') return;
+    overrideHours = !overrideHours;
+    if (mode === 'collection') run('refresh');
+    else start.click();
+  };
   start.onclick = () => {
     if (busy) return;
     mode = 'collection';

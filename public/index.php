@@ -539,6 +539,12 @@ body:has(.ref.open){overflow:hidden}
  .meter-label{font-size:13px}
 }
 
+.hours-control{display:flex;align-items:center;gap:16px;margin-top:18px;padding-top:16px;border-top:1px solid #39605f;font-size:13px;color:#d9ede6}
+#override-hours{flex:none;background:transparent;border-color:#ebc588;color:#ffdb9f;padding:10px 15px;font-size:14px}
+#override-hours:hover,#override-hours[aria-pressed=true]{background:#ffdb9f;color:#513311}
+.hours-control:has([aria-pressed=true]){color:#ffdb9f}
+@media(max-width:710px){.hours-control{align-items:stretch;flex-direction:column;gap:10px}}
+
 </style>
 <body class="app <?=e($active)?>">
 <a href="#content" class="skip">Skip to content</a>
@@ -2105,16 +2111,19 @@ final class PilotPace {
         return null;
     }
 
-    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf): ?string {
-        if ($why=self::outsideHours($at)) return $why;
+    static function decision(DateTimeImmutable $at,int $next,int $requests,int $pdfs,bool $pdf,bool $overrideHours=false): ?string {
+        if (!$overrideHours && ($why=self::outsideHours($at))) return $why;
         if ($requests>=80) return 'Daily request limit reached.';
-        if ($pdf && $pdfs>=20) return 'Daytime PDF limit reached.';
+        if ($pdf && $pdfs>=20) return 'Daily PDF limit reached.';
         if ($next>$at->getTimestamp()) return 'Waiting for the next minute.';
         return null;
     }
 }
 
 final class Pilot {
+    // Only the signed-in Workspace tab can opt a single step or its preview out of the schedule.
+    // This is never stored in SQLite or inherited by the scheduled worker.
+    public bool $overrideHours = false;
     public string $paceNote = '';
     public PDO $db;
     public function __construct(private string $home, private $transfer = [PilotSource::class,'fetch'], private $remote = null, private $archive = null, private ?DateTimeImmutable $clock = null) {
@@ -2204,14 +2213,14 @@ final class Pilot {
                         $this->markPace(true);
                         return;
                     }
-                    if ($why!=='Daytime PDF limit reached.') { $this->paceNote=$why; return; }
+                    if ($why!=='Daily PDF limit reached.') { $this->paceNote=$why; return; }
                 }
             }
             $job=$this->nextJob();
             if ($job) {
                 $pdf=in_array($job['stage'],['archive','extract'],true);
                 $why=$this->blocked($pdf);
-                if ($why==='Daytime PDF limit reached.') {
+                if ($why==='Daily PDF limit reached.') {
                     $alternate=$this->nextJob(true);
                     if ($alternate) { $job=$alternate; $pdf=false; $why=$this->blocked(false); }
                 }
@@ -2242,14 +2251,14 @@ final class Pilot {
         $delay=0;
         if (!$job) {
             $held=$this->canStore() ? $this->pendingArchive() : null;
-            if ($held && $this->blocked(true)!=='Daytime PDF limit reached.') {
+            if ($held && $this->blocked(true)!=='Daily PDF limit reached.') {
                 $job=$held;
                 $job['stage']='archive';
             } else {
                 $job=$this->nextJob();
             }
             $pdf=in_array($job['stage']??'',['archive','extract'],true);
-            if ($pdf && $this->blocked(true)==='Daytime PDF limit reached.' && ($alternate=$this->nextJob(true))) {
+            if ($pdf && $this->blocked(true)==='Daily PDF limit reached.' && ($alternate=$this->nextJob(true))) {
                 $job=$alternate;
                 $pdf=false;
             }
@@ -2629,7 +2638,7 @@ final class Pilot {
     public function blocked(bool $pdf): ?string {
         if (!$this->limitsLive()) return null;
         $r=$this->paceRow();
-        return PilotPace::decision($this->clock ?? new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf);
+        return PilotPace::decision($this->clock ?? new DateTimeImmutable(),(int)$r['next_external'],(int)$r['external_count'],(int)$r['pdf_count'],$pdf,$this->overrideHours);
     }
 
     private function markPace(bool $pdf): void {
@@ -3486,6 +3495,8 @@ function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
     $stamp=static fn(int $time)=>(new DateTimeImmutable('@'.$time))->setTimezone($zone)->format('j M · H:i:s');
     if ($hold==='Source cooldown.') {
         $hold.=' Retry after '.$stamp($run['pause_until']).' Sydney time.';
+    } elseif ($hold && !$delay && $pilot->overrideHours) {
+        $hold.=' Daily limits reset at midnight Sydney time.';
     } elseif ($hold && !$delay) {
         $local=(new DateTimeImmutable('@'.$now))->setTimezone($zone);
         $opens=$local->setTime(9,0);
@@ -3510,6 +3521,10 @@ function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
 <button type="button" id="start-work" data-csrf="<?=e($csrf)?>" disabled>Start collection</button>
 <button type="button" id="stop-work" hidden>Stop collection</button>
 </div>
+</div>
+<div class="hours-control">
+<button type="button" id="override-hours" aria-pressed="false" aria-describedby="hours-note" disabled>Override hours &amp; run</button>
+<span id="hours-note">Run this tab outside Sydney working hours, including weekends. Daily limits, request spacing and cooldowns still apply.</span>
 </div>
 <div class="control-foot"><span>Keep this tab open and signed in. Stop pauses the shared queue after the current step.</span>
 <span id="updated">Updated <?=$stamp($now)?> Sydney</span></div>
@@ -3550,7 +3565,7 @@ function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
 <div class="meter-label"><span><?=$label?></span><b><?=$used?> / <?=$limit?></b></div>
 <progress aria-label="<?=e($label)?>" max="<?=$limit?>" value="<?=$used?>"></progress>
 <?php endforeach ?>
-<small>Downloads run Mon–Fri, 9 am–5 pm Sydney time, at least one minute apart. Stored PDFs can be read anytime.</small>
+<small><?=$pilot->overrideHours?'Hours override active in this tab.':'Standard hours are Mon–Fri, 9 am–5 pm Sydney time.'?> Downloads are at least one minute apart. Stored PDFs can be read anytime.</small>
 <div class="schedule">
 <b>Server scheduler</b>
 <div class="<?=$recent?'':'late'?>"><?=$recent?'Recent check-in':($worker['last_cron']?'No check-in for over 5 minutes':'No check-in recorded')?></div>
@@ -3572,10 +3587,19 @@ function collectionScript(string $nonce): void {
   const plan = () => el('work-plan').dataset;
   const error = el('control-error'), note = el('run-note'), label = el('run-label');
   let mode = 'idle', stopping = false, busy = false, timer, deadline = 0, stepStart = 0;
+  const hours = el('override-hours'), hoursNote = el('hours-note');
+  const normalHours = hoursNote.textContent;
+  let overrideHours = false;
   let pdfReady = !pdf.disabled;
 
   function controls() {
     const active = mode === 'collection', batch = mode === 'pdf';
+    hours.disabled = busy || stopping || batch || plan().queued === '0';
+    hours.setAttribute('aria-pressed', String(overrideHours));
+    hours.textContent = overrideHours ? 'Restore normal hours' : 'Override hours & run';
+    hoursNote.textContent = overrideHours
+      ? 'Hours override active in this tab. Stop or reload to reset. Daily limits, spacing and cooldowns still apply.'
+      : normalHours;
     start.hidden = active;
     start.disabled = busy || stopping || batch || plan().queued === '0';
     start.textContent = plan().state === 'running' ? 'Start in this tab' :
@@ -3606,9 +3630,11 @@ function collectionScript(string $nonce): void {
   }
 
   async function command(task) {
+    const body = new URLSearchParams({task, csrf:start.dataset.csrf});
+    if (task === 'step' && overrideHours) body.set('override_hours','1');
     const result = await fetch('?crawler=1&tick=1', {
       method:'POST', redirect:'error', cache:'no-store',
-      body:new URLSearchParams({task, csrf:start.dataset.csrf})
+      body
     });
     if (!result.headers.get('content-type')?.includes('application/json')) throw Error();
     const data = await result.json();
@@ -3620,9 +3646,14 @@ function collectionScript(string $nonce): void {
   }
 
   async function refresh() {
-    const response = await fetch('?workspace=1&monitor=1',{cache:'no-store',redirect:'error'});
+    const url = '?workspace=1&monitor=1' + (overrideHours ? '&override_hours=1' : '');
+    const response = await fetch(url,{cache:'no-store',redirect:'error'});
     const doc = new DOMParser().parseFromString(await response.text(),'text/html');
     if (!response.ok || doc.getElementById('start-work')?.dataset.csrf !== start.dataset.csrf) throw Error();
+    if (overrideHours && doc.getElementById('work-plan').dataset.state !== 'running') {
+      overrideHours = false;
+      return refresh();
+    }
     pdfReady = !doc.getElementById('process-pdfs').disabled;
     for (const selector of ['#work-plan','#updated','#collection-data','.project-goal','.project-grid','#pdf-title','#pdf-issues']) {
       const old = document.querySelector(selector), next = doc.querySelector(selector);
@@ -3681,6 +3712,7 @@ function collectionScript(string $nonce): void {
         if (mode === 'pdf') el('pdf-status').textContent += ' Batch stopped.';
         else await command('pause');
         mode = 'idle';
+        overrideHours = false;
         await refresh();
         stopping = false;
       }
@@ -3697,6 +3729,7 @@ function collectionScript(string $nonce): void {
       }
     } catch {
       const wasStopping = stopping;
+      overrideHours = false;
       mode = 'idle';
       stopping = false;
       show('Status unavailable', 'This tab has stopped sending work. The shared queue may still be enabled.');
@@ -3708,6 +3741,12 @@ function collectionScript(string $nonce): void {
     }
   }
 
+  hours.onclick = () => {
+    if (busy || stopping || mode === 'pdf') return;
+    overrideHours = !overrideHours;
+    if (mode === 'collection') run('refresh');
+    else start.click();
+  };
   start.onclick = () => {
     if (busy) return;
     mode = 'collection';
@@ -3840,6 +3879,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             header('Location: '.ReportStore::url($config,$job['object']),true,303);
             return;
         }
+        $db->overrideHours=$action==='step' && isset($_GET['tick']) && ($_POST['override_hours']??'')==='1';
         $db->command($action);
         if (isset($_GET['tick'])) {
             header('Content-Type: application/json');
@@ -4172,7 +4212,10 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
 <a class="secondary" id="refresh-panel" href="?workspace=1">Refresh now</a>
 </div>
 <?php }
-    if ($pilot) collectionPanel($pilot,$pipeline,$csrf);
+    if ($pilot) {
+        $pilot->overrideHours=$fragment && $csrf!=='' && ($_GET['override_hours']??'')==='1';
+        collectionPanel($pilot,$pipeline,$csrf);
+    }
 ?>
 <h2>Project progress</h2>
 <p>Track the boards of the 500 largest ASX companies each year for 20+ years. The first milestone covers 2006–2025.</p>
