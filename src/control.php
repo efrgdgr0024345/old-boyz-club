@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
     ['run'=>$run,'job'=>$job,'hold'=>$hold,'delay'=>$delay,'pace'=>$pace]=$pilot->workPlan();
+    $archive=BrowserRead::counts($pilot);
     $worker=$pilot->sql('SELECT * FROM worker WHERE id=1')->fetch();
     $events=$pilot->sql('SELECT e.at,e.stage,e.status,e.reason,e.year,e.bytes,j.symbol FROM events e
         LEFT JOIN jobs j USING(year,place) ORDER BY e.rowid DESC LIMIT 6')->fetchAll();
@@ -52,7 +53,29 @@ function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
 <noscript>Enable JavaScript to run collection in this tab.</noscript>
 </section>
 <div id="control-error" role="alert"></div>
+<section class="panel archive-pass">
+<div class="overline">Browser reader</div>
+<h2>Stored report processing</h2>
+<div id="archive-status" role="status">Runs alongside collection while this tab is open. Reads private PDFs in your browser to recover failed tables and fill missing fields.</div>
+<div id="archive-counts" data-waiting="<?=$archive['waiting']?>">
+<div class="archive-stats">
+<?php foreach (['waiting'=>'Queued or reading','updated'=>'Reports updated','unchanged'=>'No change','review'=>'Needs review'] as $key=>$label): ?>
+<span><b><?=$archive[$key]?></b> <?=$label?></span>
+<?php endforeach ?>
+</div>
+<?php if ($pilot->readerBlocked()): ?><div class="reader-alert">DigitalOcean rejected the reader credentials. Browser reading remains available. <a href="?host=1#attendance-reader">Check access</a></div><?php endif ?>
+</div>
+</section>
 <div id="collection-data">
+<?php if ($checks=AgentGate::reviewSummary($pilot->db)): ?>
+<section class="panel archive-pass">
+<div class="project-head"><h2>Agent research</h2><a href="?host=1#waiting">Review <?=array_sum($checks)?> notes →</a></div>
+<p>Links are compared with the stored report for the same company and year. Each note still needs human review.</p>
+<div class="archive-stats">
+<?php foreach ($checks as $label=>$count): ?><span><b><?=$count?></b> <?=e($label)?></span><?php endforeach ?>
+</div>
+</section>
+<?php endif ?>
 <section class="panel pilot-summary">
 <div class="project-head"><h2>Collection pilot</h2><span>Top 10 IOZ holdings per year · <?=min(array_keys(PilotSource::DATES))?>–<?=max(array_keys(PilotSource::DATES))?></span></div>
 <div class="pilot-counts">

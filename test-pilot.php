@@ -138,6 +138,11 @@ try {
         $api='https://faas-sgp1-example.doserverless.co/api/v1/namespaces/fn-8d435ad7-7e06-4121-8bf2-17367c77bfd8/actions/pdf/read';
         RemoteRead::save($readerHome,$api,'Basic '.str_repeat('a',24),str_repeat('b',16));
         expectPilot(RemoteRead::configured($readerHome));
+        $pair='8d435ad7-7e06-4121-8bf2-17367c77bfd8:'.str_repeat('b',32);
+        foreach ([$pair,base64_encode($pair),'authorization: Basic '.base64_encode($pair)] as $credential) {
+            RemoteRead::save($readerHome,$api,$credential,str_repeat('b',16));
+            expectPilot(RemoteRead::load($readerHome)['token']==='Basic '.base64_encode($pair));
+        }
         try {
             RemoteRead::save($readerHome,'https://example.com/read','Basic '.str_repeat('a',24),str_repeat('b',16));
             expectPilot(false);
@@ -221,6 +226,26 @@ try {
             expectPilot((int)$catalogue->value("SELECT count(*) FROM seat WHERE note LIKE '%6/6.%'")===1);
             unset($catalogue);
         }
+        $process->sql("UPDATE run SET state='running'");
+        $claim=BrowserRead::claim($process);
+        expectPilot(isset($claim['lease']) && BrowserRead::claim($process)['busy']);
+        $process->sql('UPDATE archive_reads SET expires=0');
+        $again=BrowserRead::claim($process);
+        try { BrowserRead::job($process,$claim['lease']); expectPilot(false); }
+        catch (RuntimeException $e) { expectPilot($e->getMessage()==='Task expired.'); }
+        $enrich=$reader(null,$pdf,'digitaloceanspaces.com');
+        $enrich['pages'][0]['text']=str_replace('Risk Committee',"Eric Example 9/9\nRisk Committee",$table);
+        $enrich['pages'][]=['n'=>25,'text'=>"Jane Brown\nBSc, MBA\nTerm of office: Director since May 2018.\nIndependent: Yes\nExperience: Ms Brown served on the board for five years.\n"];
+        expectPilot(BrowserRead::finish($process,$again['lease'],$enrich)['outcome']==='updated');
+        $revised=$process->sql('SELECT * FROM jobs WHERE place=1')->fetch();
+        $jf=json_decode($revised['facts'],true)['Jane Brown'];
+        expectPilot($jf['qualifications']==='BCom' && $jf['bio_page']===25 && $jf['appointed']==='May 2018');
+        expectPilot(!str_contains($revised['people'],'Eric Example'));
+        expectPilot(BrowserRead::counts($process)['updated']===1 && BrowserRead::claim($process)['empty']);
+        $process->sql("UPDATE run SET state='paused'");
+        expectPilot(BrowserRead::claim($process)['paused']);
+        $process->command("start");
+        echo "PASS archive leases, pause, matched profiles, revisions and duplicate suppression\n";
         $process->sql("UPDATE jobs SET status='pending',digest=? WHERE place=1",[str_repeat('f',64)]);
         $process->command('step');
         expectPilot(str_contains($process->sql('SELECT reason FROM jobs WHERE place=1')->fetchColumn(),'checksum'));

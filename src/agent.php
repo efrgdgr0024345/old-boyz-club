@@ -185,10 +185,27 @@ final class AgentGate {
         return [$totals,$rows,$next];
     }
 
+    // Match the submitted link (without its page fragment) to a stored company-year.
+    // Evidence matching never changes the note's human review decision.
+    private const MATCH_NOTE="CASE WHEN COALESCE(i.pdf,'')='' THEN 'Note only'
+        WHEN COALESCE(j.object,'')='' THEN 'Report not stored'
+        WHEN substr(i.pdf,1,instr(i.pdf||'#','#')-1)=j.pdf THEN 'Stored link matches'
+        ELSE 'Different link' END";
+    private const MATCH_JOIN=' LEFT JOIN jobs j ON j.symbol=i.symbol AND j.year=i.year AND j.place>0 ';
+
+    static function reviewSummary(PDO $db): array {
+        if (!$db->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_intake'")->fetchColumn()) return [];
+        return $db->query('SELECT '.self::MATCH_NOTE.' AS evidence,count(*) FROM agent_intake i'.
+            self::MATCH_JOIN." WHERE i.status='unchecked' GROUP BY evidence")->fetchAll(PDO::FETCH_KEY_PAIR);
+    }
+
     static function pending(PDO $db,int $page=1): array {
         $offset=min(max(1,$page)-1,intdiv(PHP_INT_MAX,100))*100;
-        return $db->query("SELECT i.*, a.rowid agent_number FROM agent_intake i
-            LEFT JOIN agent_names a ON a.key_id=i.key_id
+        $hasJobs=self::hasJobs($db);
+        $evidence=$hasJobs?self::MATCH_NOTE:"'Report not stored'";
+        $join=$hasJobs?self::MATCH_JOIN:'';
+        return $db->query("SELECT i.*, a.rowid agent_number, $evidence AS evidence FROM agent_intake i
+            LEFT JOIN agent_names a ON a.key_id=i.key_id $join
             WHERE i.status='unchecked' ORDER BY i.id DESC LIMIT 101 OFFSET $offset")->fetchAll();
     }
 

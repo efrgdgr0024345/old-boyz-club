@@ -156,6 +156,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert progress.count(' companies" value=') == 20
         assert 'Collection control panel' in progress and 'id="start-work"' in progress and 'id="stop-work"' in progress
         monitor = request('?workspace=1&monitor=1')
+        assert 'id="archive-counts"' in progress and 'Stored report processing' in progress
+        assert 'getDocument' in request('?crawler=1&reader_asset=worker')
+        for task in ['claim_read','read_copy','release_read','finish_read']:
+            request('?crawler=1',task=task,csrf='bad',status=403)
         assert 'id="override-hours"' in progress and 'aria-pressed="false"' in progress
         override = request('?workspace=1&monitor=1&override_hours=1')
         assert 'Hours override active in this tab.' in override and 'Outside Sydney' not in override
@@ -376,6 +380,7 @@ with tempfile.TemporaryDirectory() as tmp:
         work=next(j for j in export['jobs'] if j['symbol']=='WBC')
         assert work['stage']=='archive' and work['agent_note']==queued['id']
         progress = request('?workspace=1')
+        assert 'Report not stored' in progress and 'Agent research' in progress
         assert 'Agent submissions</dt><dd>1</dd>' in progress
         assert 'Open PDF requests</dt><dd>0</dd>' in progress
         assert 'Links awaiting storage</dt><dd>1</dd>' in progress

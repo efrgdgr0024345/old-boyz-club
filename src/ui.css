@@ -386,3 +386,9 @@ body:has(.ref.open){overflow:hidden}
 #override-hours:hover,#override-hours[aria-pressed=true]{background:#ffdb9f;color:#513311}
 .hours-control:has([aria-pressed=true]){color:#ffdb9f}
 @media(max-width:710px){.hours-control{align-items:stretch;flex-direction:column;gap:10px}}
+
+.archive-pass .overline{margin-bottom:4px}
+#archive-status{margin:9px 0 14px;font-size:14px;color:var(--muted)}
+.archive-stats{display:flex;flex-wrap:wrap;gap:10px 24px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
+.archive-stats b{font-size:19px;margin-right:5px}
+.reader-alert{margin-top:12px;padding:10px 14px;border-radius:8px;color:#774316;background:#fff3da;font-size:14px}

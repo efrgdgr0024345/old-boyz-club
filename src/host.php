@@ -23,8 +23,19 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
                     unlink($path);
                 }
                 $notice = 'Reader removed. New annual reports stay a gap until another reader is saved.';
+            } elseif (isset($_POST['test_reader'])) {
+                $pilot=new Pilot($home);
+                try {
+                    RemoteRead::verifyAccess($home,(string)($_POST['replacement']??''));
+                    $pilot->readerHealth(false);
+                    $notice='Reader credentials verified. Remote reading is enabled.';
+                } catch (RuntimeException $e) {
+                    if (empty($_POST['replacement']) && in_array($e->getCode(),[401,403],true)) $pilot->readerHealth(true);
+                    throw $e;
+                }
             } elseif (isset($_POST['save_reader'])) {
                 RemoteRead::save($home, (string) ($_POST['api'] ?? ''), (string) ($_POST['token'] ?? ''), (string) ($_POST['secret'] ?? ''));
+                (new Pilot($home))->readerHealth(false);
                 $notice = 'Reader saved in the private directory. It is not shown in the report.';
             } elseif (isset($_POST['clear_space'])) {
                 $path = $home.'/spaces.json';
@@ -79,7 +90,14 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
     }
     if (is_string($home) && $home !== '' && is_string($csrf)) {
         $on = RemoteRead::configured($home);
-        echo '<details class="sheet"><summary>Attendance reader</summary><form method="post" action="?host=1">';
+        echo '<details class="sheet" id="attendance-reader"'.(isset($_POST['test_reader'])?' open':'').'><summary>Attendance reader</summary>';
+        if ($on) {
+            echo '<form method="post" action="?host=1"><input type="hidden" name="csrf" value="'.e($csrf).'">';
+            echo '<p>'.((new Pilot($home))->readerBlocked()?'DigitalOcean access was rejected. Workspace will use the browser reader. ':'').'Check the saved credentials, or enter a replacement Functions namespace credential. The replacement is saved only after a successful check.</p>';
+            echo '<label class="field">Replacement namespace credential (optional)<br><input type="password" name="replacement" autocomplete="off"></label>';
+            echo '<p>Use the namespace UUID and key separated by a colon, or the full Basic authorization value.</p><button name="test_reader" value="1">Test reader access</button></form>';
+        }
+        echo '<form method="post" action="?host=1">';
         echo '<p>'.($on ? 'A function is configured. It is used only when this server has no pdftotext.' : 'No function is configured.').' Paste the DigitalOcean action address, its API token and the reader secret. The token stays in the private directory.</p>';
         echo '<input type="hidden" name="csrf" value="'.htmlspecialchars($csrf, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'">';
         echo '<p><label class="field">Action address<br><input name="api" required pattern="https://faas-[a-z0-9-]+\\.doserverless\\.co/api/v1/namespaces/fn-[0-9a-f-]{36}/actions/[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_-]{1,32}" autocomplete="off"></label></p>';
@@ -140,6 +158,7 @@ function hostReport(?string $home, string $nonce, ?string $csrf = null): void {
             echo '<form method="post" action="?host=1"><p><b>'.$h((string)$note['year']).' '.$h((string)$note['symbol']).'</b> · '.$h((string)$note['flag']);
             if ($note['agent_number']!==null) echo sprintf(' · Agent %02d',$note['agent_number']);
             if (is_string($note['nickname'] ?? null) && $note['nickname']!=='') echo ' · '.$h($note['nickname']).' · '.$h((string)($note['model'] ?? '')).' · key '.$h((string)($note['key_id'] ?? ''));
+            echo '<br><strong>'.$h($note['evidence']).'</strong> · Source comparison only';
             echo '<br>'.$h((string)$note['note']);
             if (is_string($note['pdf']) && $note['pdf']!=='') echo '<br>'.$h($note['pdf']);
             echo '</p><input type="hidden" name="csrf" value="'.$h($csrf).'"><input type="hidden" name="note_id" value="'.(int)$note['id'].'"><input type="hidden" name="review_agent" value="1">';

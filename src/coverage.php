@@ -39,6 +39,10 @@ function reportGaps(array $job): array {
 }
 
 function crawlerPage(?string $home,?string $csrf,string $nonce): void {
+    if ($home && $csrf && isset($_GET['reader_asset'])) {
+        BrowserRead::asset((string)$_GET['reader_asset']);
+        return;
+    }
     $db=$home && extension_loaded('pdo_sqlite') ? new Pilot($home) : null;
     if ($_SERVER['REQUEST_METHOD']==='POST') {
         if (!$db || !$csrf || !is_string($_POST['csrf'] ?? null) || !hash_equals($csrf,$_POST['csrf'])) {
@@ -46,6 +50,10 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
             exit('Sign in and reload the crawler.');
         }
         $action=$_POST['task'] ?? '';
+        if (in_array($action,['claim_read','read_copy','finish_read','release_read'],true)) {
+            BrowserRead::serve($db,$home,$action);
+            return;
+        }
         if (!in_array($action,['start','pause','step','retry','fetch','finish','reading','process_pdf'],true)) {
             http_response_code(422);
             exit('Unknown action');
@@ -419,6 +427,7 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
         FROM jobs WHERE place>0")->fetch();
     $fragment=$pilot && isset($_GET['monitor']);
     header('Cache-Control: private, no-store');
+    if ($pilot) header("Content-Security-Policy: default-src 'none'; style-src 'nonce-$nonce'; script-src 'nonce-$nonce'; worker-src 'self'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     if (!$fragment) {
         pageStart('Project progress',$nonce);
         pageNav('workspace');

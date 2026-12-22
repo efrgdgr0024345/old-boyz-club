@@ -369,6 +369,32 @@ final class PilotSource {
             }
             unset($info);
         }
+        // Only attach a profile when name, qualifications, service date and the
+        // opening sentence of the experience section agree in a single column.
+        if ($best) foreach ($pages as $n=>$page) {
+            if (!str_contains($page,'Term of office: Director since')) continue;
+            $page=str_replace(["’","‑","\r","\x08"],["'","-","",""],$page);
+            foreach ($details as $name=>&$info) {
+                $heading=preg_quote($name,'~');
+                $surname=preg_quote(substr($name,strrpos($name,' ')+1),'~');
+                $pattern='~^'.$heading.'(?:, (?:AO|AC))?\h*\n'
+                    .'((?:B[A-Za-z]+|M[A-Za-z]+|PhD|LLB|LLM|FCA|CPA)\b[^\n]{0,100}(?:\n[^\n:]{1,65})?)\n+'
+                    .'(?:(?:CEO and Managing Director|Chair: [^\n]+)\n)?'
+                    .'Term of office: Director since ([A-Z][a-z]+ [12]\d{3})[.,][^\n]*(?:\nre-?election[^\n]*|\nelection[^\n]*)?\n'
+                    .'Independent: (?:Yes|No)\n(?:Country of residence: [^\n]+\n)?'
+                    .'Experience: ((?:Mr|Ms|Mrs|Dr) '.$surname.'\b[^.!?]{12,550}[.!?])(?=\s|$)~mu';
+                if (!preg_match($pattern,$page,$m)) continue;
+                $date=DateTimeImmutable::createFromFormat('!F Y',$m[2]);
+                if (!$date || $date->format('F Y')!==$m[2]) continue;
+                $source=$numbers[$n]??($n+1);
+                $qualification=preg_replace('/\s+/u',' ',trim($m[1]));
+                $qualification=preg_replace('/ CEO and Managing Director$/','',$qualification);
+                $info+=['appointed'=>$m[2],'appointed_page'=>$source,
+                    'qualifications'=>$qualification,'qualifications_page'=>$source,
+                    'bio'=>preg_replace('/\s+/u',' ',$m[3]),'bio_page'=>$source];
+            }
+            unset($info);
+        }
         // Only accept explicitly labelled fields immediately under a matched name.
         if ($best) foreach ($pages as $n=>$page) {
             if (!preg_match('/qualifications:|biography:/i',$page)) continue;
@@ -432,10 +458,30 @@ final class RemoteRead {
     }
 
     private static function token(string $token): string {
-        if (str_starts_with($token,'Authorization:')) $token=trim(substr($token,14));
+        $token=preg_replace('/^Authorization:\s*/i','',$token);
+        if (preg_match('/^(Basic|Bearer)\s+/i',$token)) return $token;
+        $decoded=base64_decode($token,true);
+        if (is_string($decoded) && preg_match('/^[0-9a-f-]{36}:[A-Za-z0-9._-]{16,200}$/iD',$decoded)) return 'Basic '.$token;
         // OpenWhisk also issues credentials as a namespace UUID and key.
         if (preg_match('/^[0-9a-f-]{36}:[A-Za-z0-9._-]{16,200}$/iD',$token)) return 'Basic '.base64_encode($token);
         return $token;
+    }
+
+    // The action validates its secret before checking the URL. An empty URL tests
+    // both credentials without transferring a report or returning a private link.
+    static function verifyAccess(string $home,string $replacement=''): void {
+        $config=self::load($home);
+        if (!$config) throw new RuntimeException('Configure the reader first.');
+        $token=$replacement!=='' ? self::token(trim($replacement)) : $config['token'];
+        if (!self::valid($config['api'],$token,$config['secret'])) throw new RuntimeException('Check the namespace credential format.');
+        try {
+            self::request($token,$config['api'].'?blocking=true&result=true',
+                json_encode(['url'=>'','secret'=>$config['secret']],JSON_THROW_ON_ERROR));
+            throw new RuntimeException('The function did not confirm the reader check.');
+        } catch (RuntimeException $e) {
+            if ($e->getMessage()!=='Unapproved source') throw $e;
+        }
+        if ($replacement!=='') self::save($home,$config['api'],$token,$config['secret']);
     }
 
     private static function valid(string $api,string $token,string $secret): bool {
@@ -715,6 +761,9 @@ final class Pilot {
                 PRIMARY KEY(year,place), UNIQUE(year,symbol));
             CREATE TABLE IF NOT EXISTS events(
                 year INTEGER,place INTEGER,stage TEXT,status TEXT,reason TEXT,at INTEGER,source TEXT,hash TEXT,bytes INTEGER);
+            CREATE TABLE IF NOT EXISTS reader_health(id INTEGER PRIMARY KEY, blocked INTEGER, checked INTEGER);
+            CREATE TABLE IF NOT EXISTS archive_reads(
+                digest TEXT,version INTEGER,state TEXT,lease TEXT,expires INTEGER,PRIMARY KEY(digest,version));
             CREATE TABLE IF NOT EXISTS worker(id INTEGER PRIMARY KEY,last_cron INTEGER,message TEXT);
             INSERT OR IGNORE INTO worker(id) VALUES(1);
             CREATE TABLE IF NOT EXISTS pace(
@@ -747,6 +796,14 @@ final class Pilot {
     }
     function jobs(): array { return $this->sql('SELECT * FROM jobs ORDER BY year DESC,place')->fetchAll(); }
     function state(): string { return $this->sql('SELECT state FROM run')->fetchColumn(); }
+
+    public function readerBlocked(): bool {
+        return (bool)$this->sql('SELECT blocked FROM reader_health WHERE id=1')->fetchColumn();
+    }
+
+    public function readerHealth(bool $blocked): void {
+        $this->sql('INSERT OR REPLACE INTO reader_health VALUES(1,?,?)',[(int)$blocked,time()]);
+    }
 
     private function remoteCaller(): ?callable {
         if ($this->remote) return $this->remote;
@@ -992,7 +1049,7 @@ final class Pilot {
         } finally { fclose($lock); }
     }
 
-    public function acceptReading(int $year,int $place,array $result,bool $enrich=false): void {
+    public function acceptReading(int $year,int $place,array $result,bool $enrich=false,bool $browser=false): bool {
         $answer=RemoteRead::ready($result);
         $lock=fopen($this->home.'/coverage.lock','c');
         if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('Worker busy.');
@@ -1014,7 +1071,7 @@ final class Pilot {
                 $before=[$people,$facts];
                 foreach (json_decode($found['facts'],true,512,JSON_THROW_ON_ERROR) as $name=>$fresh) {
                     if (!in_array($name,$people,true)) {
-                        if (in_array(strtolower($name),array_map('strtolower',$people),true)) continue;
+                        if ($browser || in_array(strtolower($name),array_map('strtolower',$people),true)) continue;
                         $people[]=$name;
                     }
                     $old=$facts[$name]??[];
@@ -1031,7 +1088,7 @@ final class Pilot {
                     $facts[$name]=$old+$fresh;
                 }
                 if (count($people)>20) throw new RuntimeException('Combined roster requires review.');
-                if ($before===[$people,$facts]) return;
+                if ($before===[$people,$facts]) return false;
                 $this->sql('CREATE TABLE IF NOT EXISTS reading_history (
                     revision INTEGER PRIMARY KEY, digest TEXT, people TEXT, facts TEXT, page INTEGER, changed INTEGER)');
                 $this->sql('INSERT INTO reading_history(digest,people,facts,page,changed) VALUES(?,?,?,?,?)',
@@ -1042,8 +1099,9 @@ final class Pilot {
             $this->sql("UPDATE jobs SET status='found',reason=NULL,checked=?,people=?,page=?,facts=? WHERE year=? AND place=?",
                 [time(),$found['people'],$found['page'],$found['facts'],$year,$place]);
             $this->sql("INSERT INTO events VALUES(?,?,'extract','found',?,?,?,?,?)",
-                [$year,$place,$enrich?'Operator Poppler enrichment':'Operator Poppler reader',time(),$job['pdf'],$job['digest'],$answer['bytes']]);
+                [$year,$place,($browser?'Workspace PDF':'Operator Poppler').($enrich?' enrichment':' reader'),time(),$job['pdf'],$job['digest'],$answer['bytes']]);
             $this->db->commit();
+            return true;
         } finally {
             if ($this->db->inTransaction()) $this->db->rollBack();
             fclose($lock);
@@ -1091,7 +1149,13 @@ final class Pilot {
                     $savedUrl=ReportStore::url(ReportStore::load($this->home),$job['object']);
                 }
                 // Never let a legacy reader fall back to fetching an issuer URL for a stored job.
-                $answer=$reader($pending,$job['object']?'':$url,$savedUrl);
+                if (!$this->remote && $this->readerBlocked()) throw new RuntimeException('Remote reader paused. Waiting for the browser reader.');
+                try {
+                    $answer=$reader($pending,$job['object']?'':$url,$savedUrl);
+                } catch (RuntimeException $e) {
+                    if (!$this->remote && $e->getMessage()==='The reader refused the token.') $this->readerHealth(true);
+                    throw $e;
+                }
                 if (($answer['state'] ?? '')==='wait') {
                     if (!preg_match('/^[0-9a-f]{32}$/D',$answer['id'] ?? '')) throw new RuntimeException('The reader job id was not valid.');
                     $status='running';

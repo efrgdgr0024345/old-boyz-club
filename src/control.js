@@ -9,6 +9,116 @@
   let overrideHours = false;
   let pdfReady = !pdf.disabled;
 
+  // The archive pass runs in parallel with the external collector. A database
+  // lease prevents two tabs downloading the same report for enrichment.
+  const archiveStatus = el('archive-status');
+  const archiveCount = () => Number(el('archive-counts').dataset.waiting);
+  let reading = false, readTimer, readError = false, readEpoch = 0;
+  const archiveEnabled = () => mode === 'collection' && !stopping && !readError;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
+
+  async function archiveRequest(task, fields={}) {
+    const response = await fetch('?crawler=1', {
+      method:'POST', redirect:'error', cache:'no-store',
+      body:new URLSearchParams({task, csrf:start.dataset.csrf, ...fields})
+    });
+    if (response.status === 429) return {wait:true};
+    if (!response.ok) throw Error();
+    if (task === 'read_copy' && response.headers.get('content-type') === 'application/octet-stream') {
+      return response.arrayBuffer();
+    }
+    if (!response.headers.get('content-type')?.includes('application/json')) throw Error();
+    return response.json();
+  }
+
+  async function readReport(job,buffer,title) {
+    const worker = new Worker('?crawler=1&reader_asset=worker&v=1',{type:'module'});
+    let timeout;
+    try {
+      return await new Promise((resolve,reject) => {
+        timeout = setTimeout(reject,150000);
+        worker.onerror = reject;
+        worker.onmessage = ({data}) => {
+          if (data.page) archiveStatus.textContent = title+' · Reading page '+data.page+' of '+data.count;
+          if (data.error) reject(Error(data.error));
+          if (data.result) resolve(data.result);
+        };
+        worker.postMessage({buffer,digest:job.digest,page:job.page},[buffer]);
+      });
+    } finally {
+      clearTimeout(timeout);
+      worker.terminate();
+    }
+  }
+
+  function resetArchive() {
+    clearTimeout(readTimer);
+    readTimer = null;
+    readEpoch++;
+    if (reading) archiveStatus.textContent = 'Finishing the current archive step…';
+  }
+
+  async function archiveStep() {
+    readTimer = null;
+    if (reading || !archiveEnabled() || !archiveCount()) return;
+    reading = true;
+    const epoch = readEpoch;
+    let lease;
+    try {
+      const job = await archiveRequest('claim_read');
+      if (job.busy) {
+        archiveStatus.textContent = 'Another tab is reading a report.';
+        return;
+      }
+      if (job.empty || job.paused) {
+        archiveStatus.textContent = job.empty ? 'Archive pass complete.' : 'Archive pass paused.';
+        return;
+      }
+      lease = job.lease;
+      if (!archiveEnabled() || epoch !== readEpoch) return;
+      const title = job.symbol+' '+job.year+(job.page?' · Filling gaps':' · Recovering board');
+      archiveStatus.textContent = title+' · Loading stored PDF…';
+      const buffer = await archiveRequest('read_copy',{lease});
+      if (buffer.wait) {
+        archiveStatus.textContent = 'Waiting for the next storage transfer slot.';
+        return;
+      }
+      if (!archiveEnabled() || epoch !== readEpoch) return;
+      let result;
+      try {
+        result = await readReport(job,buffer,title);
+      } catch (error) {
+        if (error?.message !== 'reader') throw error;
+        // An unreadable document requires review. Keep other queued reports moving.
+        await archiveRequest('finish_read',{lease, review:'1'});
+        lease = null;
+        archiveStatus.textContent = title+' · Needs review';
+        return;
+      }
+      if (!archiveEnabled() || epoch !== readEpoch) return;
+      for (let attempt=0;attempt<20;attempt++) {
+        const reply = await archiveRequest('finish_read',{lease,reading:JSON.stringify(result)});
+        if (!reply.busy) {
+          lease = null;
+          const outcome = {updated:'Saved new evidence',unchanged:'No new fields',review:'Needs review'};
+          archiveStatus.textContent = title+' · '+outcome[reply.outcome];
+          return;
+        }
+        if (!archiveEnabled() || epoch !== readEpoch) return;
+        await sleep(2500);
+      }
+      throw Error();
+    } catch {
+      readError = true;
+      archiveStatus.textContent = 'Archive pass interrupted. Check storage and browser support, then restart collection. Other collection steps can continue.';
+    } finally {
+      if (lease) await archiveRequest('release_read',{lease}).catch(()=>{});
+      reading = false;
+      if (archiveEnabled()) readTimer = setTimeout(archiveStep,12000);
+      else if (!readError) archiveStatus.textContent = 'Archive pass stopped.';
+    }
+  }
+
   function controls() {
     const active = mode === 'collection', batch = mode === 'pdf';
     hours.disabled = busy || stopping || batch || plan().queued === '0';
@@ -18,8 +128,8 @@
       ? 'Hours override active in this tab. Stop or reload to reset. Daily limits, spacing and cooldowns still apply.'
       : normalHours;
     start.hidden = active;
-    start.disabled = busy || stopping || batch || plan().queued === '0';
-    start.textContent = plan().state === 'running' ? 'Start in this tab' :
+    start.disabled = busy || stopping || batch || (plan().queued === '0' && !archiveCount());
+    start.textContent = plan().queued === '0' && archiveCount() ? 'Run archive pass' : plan().state === 'running' ? 'Start in this tab' :
       plan().state === 'paused' ? 'Resume collection' : 'Start collection';
     stop.hidden = !active && plan().state !== 'running';
     stop.disabled = stopping || batch;
@@ -42,7 +152,7 @@
     const text = {idle:'Ready to start', paused:'Collection paused', finished:'Queue finished',
       running:'Queue enabled · This tab is idle'};
     show(p.queued === '0' ? 'Queue empty' : text[p.state],
-      p.hold || (p.queued === '0' ? 'Check flagged reports below.' :
+      p.hold || (p.queued === '0' ? (archiveCount() ? 'Stored reports are ready for another reading.' : 'Check flagged reports below.') :
       'Start here to search for reports, store PDFs and read board tables.'));
   }
 
@@ -72,7 +182,7 @@
       return refresh();
     }
     pdfReady = !doc.getElementById('process-pdfs').disabled;
-    for (const selector of ['#work-plan','#updated','#collection-data','.project-goal','.project-grid','#pdf-title','#pdf-issues']) {
+    for (const selector of ['#work-plan','#archive-counts','#updated','#collection-data','.project-goal','.project-grid','#pdf-title','#pdf-issues']) {
       const old = document.querySelector(selector), next = doc.querySelector(selector);
       if (old.contains(document.activeElement)) continue;
       if (old.open) next.open = true;
@@ -87,8 +197,15 @@
 
   function nextStep(result) {
     const p = plan();
-    if (p.state !== 'running') mode = 'idle';
+    if (p.state !== 'running' && !(p.state === 'finished' && archiveEnabled() && archiveCount())) mode = 'idle';
+    if (archiveEnabled() && archiveCount() && !readTimer && !reading) archiveStep();
+    if (mode === 'collection' && p.state === 'finished') {
+      show('Reading stored reports','External collection finished. Archive processing continues.',true);
+      schedule(15);
+      return;
+    }
     if (mode !== 'collection') {
+      if (readTimer || reading) resetArchive();
       standby();
       schedule(30);
       return;
@@ -145,6 +262,7 @@
         nextStep(result);
       }
     } catch {
+      resetArchive();
       const wasStopping = stopping;
       overrideHours = false;
       mode = 'idle';
@@ -166,6 +284,7 @@
   };
   start.onclick = () => {
     if (busy) return;
+    readError = false;
     mode = 'collection';
     run('start');
   };
@@ -177,6 +296,7 @@
   };
   stop.onclick = el('stop-pdfs').onclick = () => {
     stopping = true;
+    resetArchive();
     show('Stopping', 'The current step will finish first.');
     if (!busy) run('refresh');
   };
