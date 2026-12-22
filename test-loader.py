@@ -154,6 +154,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "Project progress" in progress and "10,000 company-years" in progress
         assert 'href="?workspace=1"' in request('?overview=1')
         assert progress.count(' companies" value=') == 20
+        assert 'Collection control panel' in progress and 'id="start-work"' in progress and 'id="stop-work"' in progress
+        monitor = request('?workspace=1&monitor=1')
+        assert 'data-state="idle"' in monitor and 'No check-in recorded' in monitor
+        assert 'Recent activity' in monitor and 'External requests' in monitor and 'PDF transfers' in monitor
+        assert '<script' not in monitor and '<nav' not in monitor
         crawler = request("?crawler=1")
         assert "Start collection" in crawler and "Board coverage" in crawler
         request("?crawler=1", task="start", csrf="bad", status=403)
@@ -163,6 +168,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'value="pause"' in request('?crawler=1',task='start',csrf=token(crawler,'csrf'))
         assert 'Resume' in request('?crawler=1',task='pause',csrf=token(crawler,'csrf'))
         assert subprocess.check_output(["php", str(loader), "--crawl"]).strip()==b"paused"
+        tick='?crawler=1&tick=1'
+        request(tick,task='start',csrf='bad',status=403)
+        for task,state in [('start','running'),('pause','paused'),('step','paused')]:
+            result=json.loads(request(tick,task=task,csrf=token(crawler,'csrf')))
+            assert result['state']==state and not result['busy']
+            panel=request('?workspace=1&monitor=1')
+            assert 'data-state="'+state+'"' in panel and 'Recent check-in' in panel
+        assert not json.loads(request('?crawler=1&export=1'))['history']
         docpage = request('?documents=1')
         assert 'Download &amp; process boards' in docpage
         request('?documents=1',report='bhp',refresh='bad',status=403)

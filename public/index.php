@@ -474,6 +474,71 @@ body:has(.ref.open){overflow:hidden}
 .pdf-review article details{margin-left:14px}
 .project #pdf-status{background:var(--mint);padding:12px;border-radius:8px;color:var(--ink)}
 
+/* Workspace collection controls */
+.project [hidden]{display:none}
+.project button:disabled{cursor:not-allowed}
+.console{background:#103f40;color:#d9ede6;border-radius:15px;margin:22px 0 18px;padding:24px 28px 16px}
+.control-top,.control-foot,.meter-label,.event-list li{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.control-top{min-height:106px}
+.control-top>div:first-child{min-width:0}
+.control-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;flex:none}
+.console button{border-radius:9px;padding:13px 18px}
+#start-work{background:#cdf3ba;color:#123d37}
+#start-work:hover{background:#e0ffd2}
+#start-work:before{content:"";border:6px solid transparent;border-left:10px solid currentColor;margin-right:-6px}
+#stop-work{background:#fff2e7;color:#823c27}
+#stop-work:before{content:"";width:10px;height:10px;background:currentColor;border-radius:2px}
+#stop-work:hover{background:#ffdfc9}
+#run-label{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:650;color:#ffdb9f}
+#run-label:before{content:"";display:inline-block;background:currentColor;border-radius:100%;width:8px;height:8px;box-shadow:0 0 0 4px #ffffff12}
+#run-label.working{color:#cdf3ba}
+.console h2{color:white;margin:10px 0 5px;font-size:clamp(23px,2.1vw,32px);line-height:1.16}
+.issuer-label,#run-note{font-size:14px}
+#run-note{margin-top:8px}
+.control-foot{border-top:1px solid #39605f;padding-top:14px;margin-top:18px;font-size:12px;color:#c2d9d5}
+#updated{white-space:nowrap}
+#control-error:not(:empty){color:#873522;background:#ffe7d8;border-radius:10px;margin:16px 0;padding:14px}
+.pilot-summary,.monitor-grid{margin:18px 0}
+.pilot-summary .project-head span,.pilot-counts,.meter-label,.event-list{font-size:14px;color:var(--muted)}
+.pilot-counts{display:grid;grid-template-columns:repeat(5,1fr);margin:20px 0;gap:16px}
+.pilot-counts div+div{border-left:1px solid var(--line);padding-left:20px}
+.pilot-counts strong{font:600 32px/1.1 var(--serif);letter-spacing:-.04em;display:block;color:var(--ink);margin-bottom:3px}
+.meter-label{margin-top:8px}
+.monitor-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,1fr);gap:18px;margin-bottom:36px}
+.meter-label b,.event-list b{color:var(--ink)}
+.event-list{list-style:none;padding:0;margin:10px 0 14px}
+.event-list li{padding:11px 0;border-bottom:1px solid var(--line);color:var(--ink)}
+.event-list small{margin-top:3px;font-size:12px}
+.event-result{background:#e2f2e7;color:#195a3d;font-size:12px;font-weight:650;padding:4px 10px;border-radius:14px}
+.event-result.gap{color:#833724;background:#ffebe0}
+.event-result.running{color:#174d7a;background:#e5f2ff}
+.monitor-grid a{font-size:14px;font-weight:550}
+.limits .meter-label{margin:20px 0 8px}
+.limits progress{--bar:#b57e39;height:7px;margin:0 0 16px}
+.schedule{border-top:1px solid var(--line);padding-top:18px;margin-top:20px;font-size:14px}
+.schedule div{font-weight:550;margin:8px 0;color:var(--action)}
+.schedule .late{color:#8c4b13}
+.schedule small+small{margin-top:6px}
+@media(max-width:1240px){
+ .control-top{align-items:flex-start;flex-direction:column}
+ .control-actions{justify-content:flex-start}
+ .control-foot{flex-wrap:wrap;gap:6px}
+}
+@media(max-width:1060px){
+ .monitor-grid{grid-template-columns:1fr}
+ .pilot-counts div+div{padding-left:12px}
+}
+@media(max-width:710px){
+ .console{padding:18px}
+ .control-actions{width:100%}
+ .control-actions button{flex:1 1 175px}
+ .pilot-counts{grid-template-columns:repeat(3,1fr);font-size:12px;gap:14px 8px}
+ .pilot-counts div:nth-child(4){border:0;padding:0}
+ .pilot-counts strong{font-size:27px}
+ .event-list li{gap:8px}
+ .meter-label{font-size:13px}
+}
+
 </style>
 <body class="app <?=e($active)?>">
 <a href="#content" class="skip">Skip to content</a>
@@ -2131,7 +2196,7 @@ final class Pilot {
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
             if ($this->canStore()) {
                 $this->sql("UPDATE jobs SET stage='archive' WHERE status='pending' AND stage='extract' AND object IS NULL AND pdf IS NOT NULL");
-                $held=$this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND stage='extract' AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch();
+                $held=$this->pendingArchive();
                 if ($held) {
                     $why=$this->blocked(true);
                     if ($why===null) {
@@ -2162,6 +2227,40 @@ final class Pilot {
         if (!$this->sql("SELECT 1 FROM jobs WHERE status IN ('pending','running') LIMIT 1")->fetchColumn()) {
             $this->sql("UPDATE run SET state='finished' WHERE state='running'");
         }
+    }
+
+    private function pendingArchive(): ?array {
+        return $this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND stage='extract' AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch() ?: null;
+    }
+
+    // Preview the same priority and quota decisions as command('step') without taking a job.
+    public function workPlan(): array {
+        $pace=$this->paceRow();
+        $run=$this->sql('SELECT * FROM run')->fetch();
+        $job=$this->nextStored();
+        $hold=null;
+        $delay=0;
+        if (!$job) {
+            $held=$this->canStore() ? $this->pendingArchive() : null;
+            if ($held && $this->blocked(true)!=='Daytime PDF limit reached.') {
+                $job=$held;
+                $job['stage']='archive';
+            } else {
+                $job=$this->nextJob();
+            }
+            $pdf=in_array($job['stage']??'',['archive','extract'],true);
+            if ($pdf && $this->blocked(true)==='Daytime PDF limit reached.' && ($alternate=$this->nextJob(true))) {
+                $job=$alternate;
+                $pdf=false;
+            }
+            if ($run['pause_until']>time()) {
+                $hold='Source cooldown.';
+                $delay=max(1,$run['pause_until']-time());
+            } elseif ($job && ($hold=$this->blocked($pdf))) {
+                $delay=$hold==='Waiting for the next minute.' ? max(1,$pace['next_external']-time()) : 0;
+            }
+        }
+        return compact('run','pace','job','hold','delay');
     }
 
     public function nextStored(): ?array {
@@ -3326,7 +3425,7 @@ final class PdfReview {
     }
 }
 
-function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
+function pdfReviewPanel(Pilot $pilot,string $csrf): void {
     $queue=PdfReview::queue($pilot->db);
     $ready=$pilot->readyPdfs();
     $stored=(int)$pilot->sql("SELECT COUNT(*) FROM jobs WHERE place>0 AND stage='extract'
@@ -3335,13 +3434,13 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
 ?>
 <section class="panel pdf-review" id="pdf-review" aria-labelledby="pdf-title">
 <div class="project-head">
-<div><div class="overline">Report processing</div><h2 id="pdf-title"><?=$ready?> new PDF<?=$ready===1?'':'s'?> waiting<small><?=$stored?> stored for reading · <?=$ready-$stored?> awaiting download</small></h2></div>
+<div><div class="overline">PDF tools</div><h2 id="pdf-title"><?=$ready?> new PDF<?=$ready===1?'':'s'?> waiting<small><?=$stored?> stored for reading · <?=$ready-$stored?> awaiting download</small></h2></div>
 <div class="buttons">
-<button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf && ($stored || !PilotPace::outsideHours())?'':'disabled'?>>Process new PDFs</button>
-<button type="button" class="secondary" id="stop-pdfs" hidden>Stop after this step</button>
+<button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf && ($stored || !PilotPace::outsideHours())?'':'disabled'?>>Process new PDFs only</button>
+<button type="button" class="secondary" id="stop-pdfs" hidden>Stop PDF batch</button>
 </div>
 </div>
-<p>Keep this tab open. Stored PDFs are read immediately, day or night. External downloads run Monday to Friday, 9 am–5 pm Sydney time, at least a minute apart. Agents can submit links anytime. A failure stops this batch.</p>
+<p>This separate batch skips discovery and stops at the first failure. Stored PDFs are read immediately, day or night. External downloads run Monday to Friday, 9 am–5 pm Sydney time, at least a minute apart. Agents can submit links anytime.</p>
 <p id="pdf-status" role="status"></p>
 <details id="pdf-issues">
 <summary>Agent review · <?=count($queue)-$partial?> failed or unusable · <?=$partial?> partial</summary>
@@ -3367,65 +3466,278 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
 <?php endforeach ?>
 </details>
 </section>
+<?php
+}
+
+// src/control.php
+
+function collectionPanel(Pilot $pilot,array $pipeline,string $csrf): void {
+    ['run'=>$run,'job'=>$job,'hold'=>$hold,'delay'=>$delay,'pace'=>$pace]=$pilot->workPlan();
+    $worker=$pilot->sql('SELECT * FROM worker WHERE id=1')->fetch();
+    $events=$pilot->sql('SELECT e.at,e.stage,e.status,e.reason,e.year,e.bytes,j.symbol FROM events e
+        LEFT JOIN jobs j USING(year,place) ORDER BY e.rowid DESC LIMIT 6')->fetchAll();
+    $target=10*count(PilotSource::DATES);
+    $found=(int)$pipeline['extracted'];
+    $rankingGaps=(int)$pilot->sql("SELECT count(*) FROM jobs WHERE place=0 AND status='gap'")->fetchColumn();
+    $gaps=$rankingGaps*10+$pipeline['gaps'];
+    $now=time();
+    $recent=$worker['last_cron'] && $now-$worker['last_cron']<=300;
+    $zone=new DateTimeZone('Australia/Sydney');
+    $stamp=static fn(int $time)=>(new DateTimeImmutable('@'.$time))->setTimezone($zone)->format('j M · H:i:s');
+    if ($hold==='Source cooldown.') {
+        $hold.=' Retry after '.$stamp($run['pause_until']).' Sydney time.';
+    } elseif ($hold && !$delay) {
+        $local=(new DateTimeImmutable('@'.$now))->setTimezone($zone);
+        $opens=$local->setTime(9,0);
+        if ($opens<=$local) $opens=$opens->modify('+1 day');
+        while ((int)$opens->format('N')>5) $opens=$opens->modify('+1 day');
+        $hold.=' Next window '.$opens->format('D j M').' at 9 am Sydney time.';
+    }
+    $title=$job ? ($job['symbol']?:'IOZ').' '.$job['year'].' · '.($job['stage']==='archive'?'Download PDF':pilotStage($job['stage'])) : 'No pending tasks';
+    $limits=['External requests'=>[$pace['external_count'],80],'PDF transfers'=>[$pace['pdf_count'],20]];
+?>
+<section class="console" aria-label="Collection controls">
+<div class="control-top">
+<div>
+<div id="run-label" role="status">This tab is idle</div>
+<div id="work-plan" data-state="<?=e($run['state'])?>" data-hold="<?=e($hold??'')?>" data-delay="<?=$delay?>" data-queued="<?=(int)(bool)$job?>" data-remote="<?=(int)!empty($job['remote'])?>">
+<h2><?=e($title)?></h2>
+<?php if (!empty($job['name'])): ?><div class="issuer-label"><?=e($job['name'])?></div><?php endif ?>
+</div>
+<div id="run-note">Start to search for reports, store PDFs and read board tables.</div>
+</div>
+<div class="control-actions">
+<button type="button" id="start-work" data-csrf="<?=e($csrf)?>" disabled>Start collection</button>
+<button type="button" id="stop-work" hidden>Stop collection</button>
+</div>
+</div>
+<div class="control-foot"><span>Keep this tab open and signed in. Stop pauses the shared queue after the current step.</span>
+<span id="updated">Updated <?=$stamp($now)?> Sydney</span></div>
+<noscript>Enable JavaScript to run collection in this tab.</noscript>
+</section>
+<div id="control-error" role="alert"></div>
+<div id="collection-data">
+<section class="panel pilot-summary">
+<div class="project-head"><h2>Collection pilot</h2><span>Top 10 IOZ holdings per year · <?=min(array_keys(PilotSource::DATES))?>–<?=max(array_keys(PilotSource::DATES))?></span></div>
+<div class="pilot-counts">
+<?php foreach (['Identified'=>$pipeline['ranked'],'PDFs stored'=>$pipeline['stored'],'Tables read'=>$found,
+    'Awaiting work'=>max(0,$target-$found-$gaps),'Flagged slots'=>$gaps] as $label=>$value): ?>
+<div><strong><?=number_format($value)?></strong><?=e($label)?></div>
+<?php endforeach ?>
+</div>
+<progress aria-label="Pilot tables read" max="<?=$target?>" value="<?=$found?>"></progress>
+<div class="meter-label"><span><?=$found?> of <?=$target?> provisional tables read</span><b><?=number_format($found*100/$target,1)?>%</b></div>
+</section>
+<div class="monitor-grid">
+<section class="panel">
+<div class="project-head"><h2>Recent activity</h2><small>Sydney time</small></div>
+<?php if (!$events): ?><p>No steps recorded yet. Results will appear here after the first step.</p><?php endif ?>
+<ol class="event-list">
+<?php foreach ($events as $event):
+    $status=match($event['status']) {'gap'=>'Flagged','running'=>'Reading',default=>'Done'};
+    $detail=$event['reason'] ?: ($event['bytes'] ? number_format($event['bytes']/1024,1).' KB' : '');
+?>
+<li><div><b><?=e($event['symbol']?:'IOZ')?> <?=$event['year']?></b> · <?=e(pilotStage($event['stage']))?>
+<small><?=$stamp($event['at'])?><?= $detail ? ' · '.e($detail) : ''?></small></div>
+<span class="event-result <?=e($event['status'])?>"><?=$status?></span></li>
+<?php endforeach ?>
+</ol>
+<a href="?crawler=1">Open collection →</a>
+</section>
+<section class="panel limits">
+<h2>Daily limits</h2>
+<?php foreach ($limits as $label=>[$used,$limit]): ?>
+<div class="meter-label"><span><?=$label?></span><b><?=$used?> / <?=$limit?></b></div>
+<progress aria-label="<?=e($label)?>" max="<?=$limit?>" value="<?=$used?>"></progress>
+<?php endforeach ?>
+<small>Downloads run Mon–Fri, 9 am–5 pm Sydney time, at least one minute apart. Stored PDFs can be read anytime.</small>
+<div class="schedule">
+<b>Server scheduler</b>
+<div class="<?=$recent?'':'late'?>"><?=$recent?'Recent check-in':($worker['last_cron']?'No check-in for over 5 minutes':'No check-in recorded')?></div>
+<?php if ($worker['last_cron']): ?><small><?=$stamp($worker['last_cron'])?> · <?=e($worker['message']??'')?></small><?php endif ?>
+<?php if (!$recent): ?><small>Closing this tab may leave the queue idle. <a href="?host=1">Check host settings</a></small><?php endif ?>
+</div>
+</section>
+</div>
+</div>
+<?php
+}
+
+function collectionScript(string $nonce): void {
+?>
 <script nonce="<?=e($nonce)?>">
 (() => {
-  const start = document.querySelector('#process-pdfs');
-  const stop = document.querySelector('#stop-pdfs');
-  const status = document.querySelector('#pdf-status');
-  let stopped = false, timer;
-  function finish() {
-    stop.hidden = true;
-    start.disabled = false;
+  const el = id => document.getElementById(id);
+  const start = el('start-work'), stop = el('stop-work'), pdf = el('process-pdfs');
+  const plan = () => el('work-plan').dataset;
+  const error = el('control-error'), note = el('run-note'), label = el('run-label');
+  let mode = 'idle', stopping = false, busy = false, timer, deadline = 0, stepStart = 0;
+  let pdfReady = !pdf.disabled;
+
+  function controls() {
+    const active = mode === 'collection', batch = mode === 'pdf';
+    start.hidden = active;
+    start.disabled = busy || stopping || batch || plan().queued === '0';
+    start.textContent = plan().state === 'running' ? 'Start in this tab' :
+      plan().state === 'paused' ? 'Resume collection' : 'Start collection';
+    stop.hidden = !active && plan().state !== 'running';
+    stop.disabled = stopping || batch;
+    stop.textContent = stopping ? 'Stopping…' : active ? 'Stop collection' : 'Pause queue';
+    pdf.disabled = busy || !pdfReady || active || batch || stopping;
+    el('stop-pdfs').hidden = !batch;
+    el('stop-pdfs').disabled = stopping;
   }
-  stop.onclick = () => {
-    stopped = true;
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-      status.textContent += ' Stopped.';
-      finish();
-    } else stop.disabled = true;
-  };
-  async function step() {
-    timer = null;
-    status.textContent = 'Processing the next PDF step…';
-    try {
-      const response = await fetch('?crawler=1', {method:'POST', redirect:'error',
-        body:new URLSearchParams({task:'process_pdf',csrf:start.dataset.csrf})});
-      const result = await response.json();
-      status.textContent = result.message + (result.remaining == null ? '' : ' Waiting: ' + result.remaining + '.')
-        + (result.remaining && result.hold ? ' ' + result.hold : '');
-      if (!response.ok) return finish();
-      const view = await fetch('?workspace=1',{cache:'no-store',redirect:'error'});
-      const doc = new DOMParser().parseFromString(await view.text(),'text/html');
-      if (!view.ok || !doc.querySelector('#pdf-issues')) throw Error();
-      for (const selector of ['#pdf-title','#pdf-issues','.project-grid','.project-goal']) {
-        const current = document.querySelector(selector);
-        const next = doc.querySelector(selector);
-        if (current.open) next.open = true;
-        current.replaceWith(next);
-      }
-      if (result.continue && !stopped) {
-        if (result.delay) status.textContent += ' Next step in ' + result.delay + ' seconds.';
-        timer = setTimeout(step,result.delay * 1000);
-      } else {
-        finish();
-        if (stopped) status.textContent += ' Stopped.';
-        start.disabled = doc.querySelector('#process-pdfs').disabled;
-      }
-    } catch {
-      status.textContent = 'Batch stopped. Refresh counts and check your session before resuming.';
-      finish();
+
+  function show(title, message, working = false) {
+    label.textContent = title;
+    label.classList.toggle('working', working);
+    note.textContent = message;
+    deadline = stepStart = 0;
+    controls();
+  }
+
+  function standby() {
+    const p = plan();
+    const text = {idle:'Ready to start', paused:'Collection paused', finished:'Queue finished',
+      running:'Queue enabled · This tab is idle'};
+    show(p.queued === '0' ? 'Queue empty' : text[p.state],
+      p.hold || (p.queued === '0' ? 'Check flagged reports below.' :
+      'Start here to search for reports, store PDFs and read board tables.'));
+  }
+
+  async function command(task) {
+    const result = await fetch('?crawler=1&tick=1', {
+      method:'POST', redirect:'error', cache:'no-store',
+      body:new URLSearchParams({task, csrf:start.dataset.csrf})
+    });
+    if (!result.headers.get('content-type')?.includes('application/json')) throw Error();
+    const data = await result.json();
+    if (!result.ok || (task !== 'process_pdf' && !data.state)) {
+      if (task === 'process_pdf' && data.message) return {message:data.message, continue:false};
+      throw Error();
+    }
+    return data;
+  }
+
+  async function refresh() {
+    const response = await fetch('?workspace=1&monitor=1',{cache:'no-store',redirect:'error'});
+    const doc = new DOMParser().parseFromString(await response.text(),'text/html');
+    if (!response.ok || doc.getElementById('start-work')?.dataset.csrf !== start.dataset.csrf) throw Error();
+    pdfReady = !doc.getElementById('process-pdfs').disabled;
+    for (const selector of ['#work-plan','#updated','#collection-data','.project-goal','.project-grid','#pdf-title','#pdf-issues']) {
+      const old = document.querySelector(selector), next = doc.querySelector(selector);
+      if (old.contains(document.activeElement)) continue;
+      if (old.open) next.open = true;
+      if (!old.isEqualNode(next)) old.replaceWith(next);
     }
   }
+
+  function schedule(seconds, task = 'refresh') {
+    clearTimeout(timer);
+    timer = setTimeout(() => run(task), seconds * 1000);
+  }
+
+  function nextStep(result) {
+    const p = plan();
+    if (p.state !== 'running') mode = 'idle';
+    if (mode !== 'collection') {
+      standby();
+      schedule(30);
+      return;
+    }
+    if (p.hold) {
+      show('Waiting', p.hold);
+      deadline = Date.now() + Math.min(+p.delay || 30, 30) * 1000;
+      // Recheck even during a long hold in case an agent uploads a local PDF.
+      schedule(Math.min(+p.delay || 30, 30));
+      return;
+    }
+    const delay = result?.busy ? 5 : p.remote === '1' ? 3 : 1;
+    show(result?.busy ? 'Another worker is busy' : 'Running in this tab', 'Next step queued.', true);
+    deadline = Date.now() + delay * 1000;
+    schedule(delay,'step');
+  }
+
+  // One request at a time. Stop also cancels a scheduled step during a cooldown.
+  async function run(task) {
+    if (busy) return;
+    clearTimeout(timer);
+    busy = true;
+    controls();
+    error.textContent = '';
+    try {
+      let result;
+      if (task !== 'refresh') {
+        show(task === 'start' ? 'Starting collection' : task === 'process_pdf' ? 'PDF batch' : 'Processing in this tab',
+          'Waiting for the server…', true);
+        stepStart = Date.now();
+        result = await command(task);
+        if (task === 'process_pdf') {
+          el('pdf-status').textContent = result.message + ' ' + (result.hold || '');
+        }
+      }
+      if (!stopping) await refresh();
+      if (stopping) {
+        if (mode === 'pdf') el('pdf-status').textContent += ' Batch stopped.';
+        else await command('pause');
+        mode = 'idle';
+        await refresh();
+        stopping = false;
+      }
+      if (result?.busy && mode === 'collection' && plan().state !== 'running') {
+        error.textContent = 'Another worker is busy. Try starting again when its step finishes.';
+      }
+      if (mode === 'pdf' && result?.continue) {
+        show('PDF batch', result.message, true);
+        deadline = Date.now() + result.delay * 1000;
+        schedule(result.delay,'process_pdf');
+      } else {
+        if (mode === 'pdf') mode = 'idle';
+        nextStep(result);
+      }
+    } catch {
+      const wasStopping = stopping;
+      mode = 'idle';
+      stopping = false;
+      show('Status unavailable', 'This tab has stopped sending work. The shared queue may still be enabled.');
+      error.textContent = (wasStopping ? 'Stop could not be confirmed. ' : '') +
+        'Refresh the page and check your sign-in and collection status before restarting.';
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+
   start.onclick = () => {
-    start.disabled = true;
-    stopped = false;
-    stop.disabled = false;
-    stop.hidden = false;
-    step();
+    if (busy) return;
+    mode = 'collection';
+    run('start');
   };
+  pdf.onclick = () => {
+    if (busy) return;
+    mode = 'pdf';
+    el('pdf-status').textContent = 'Processing the next PDF…';
+    run('process_pdf');
+  };
+  stop.onclick = el('stop-pdfs').onclick = () => {
+    stopping = true;
+    show('Stopping', 'The current step will finish first.');
+    if (!busy) run('refresh');
+  };
+  el('refresh-panel').onclick = event => {
+    if (error.textContent) return;
+    event.preventDefault();
+    if (mode !== 'pdf') run('refresh');
+  };
+  setInterval(() => {
+    if (deadline) note.textContent = (mode === 'pdf' ? 'PDF batch.' : (plan().hold || '')) + ' Next check in ' +
+      Math.max(0,Math.ceil((deadline-Date.now())/1000)) + 's.';
+    if (stepStart) note.textContent = 'Waiting for the server · ' + Math.floor((Date.now()-stepStart)/1000) + 's elapsed';
+  },1000);
+  standby();
+  schedule(30);
 })();
+
 </script>
 <?php
 }
@@ -3532,7 +3844,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         if (isset($_GET['tick'])) {
             header('Content-Type: application/json');
             $stored=$db->nextStored();
-            echo json_encode(['state'=>$db->state(),'delay'=>$stored ? ($stored['remote']?3:0) : 60]);
+            echo json_encode(['state'=>$db->state(),'busy'=>$db->paceNote==='Another worker is active.','delay'=>$stored ? ($stored['remote']?3:0) : 60]);
             return;
         }
         header('Location: ?crawler=1',true,303);
@@ -3847,15 +4159,22 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
         COUNT(CASE WHEN status='found' AND people IS NOT NULL THEN 1 END) AS extracted,
         COUNT(CASE WHEN status='gap' THEN 1 END) AS gaps
         FROM jobs WHERE place>0")->fetch();
-    pageStart('Project progress',$nonce);
-    pageNav('workspace');
+    $fragment=$pilot && isset($_GET['monitor']);
+    header('Cache-Control: private, no-store');
+    if (!$fragment) {
+        pageStart('Project progress',$nonce);
+        pageNav('workspace');
 ?>
 <main class="project">
 <div class="project-head">
-<div><div class="overline">Financial Ties · Historical coverage</div>
-<h1>Project progress</h1></div>
-<a class="secondary" href="?workspace=1">Refresh counts</a>
+<div><div class="overline">Financial Ties · Workspace</div>
+<h1><?=$pilot?'Collection control panel':'Historical coverage'?></h1></div>
+<a class="secondary" id="refresh-panel" href="?workspace=1">Refresh now</a>
 </div>
+<?php }
+    if ($pilot) collectionPanel($pilot,$pipeline,$csrf);
+?>
+<h2>Project progress</h2>
 <p>Track the boards of the 500 largest ASX companies each year for 20+ years. The first milestone covers 2006–2025.</p>
 <section class="project-goal" aria-label="Board observations">
 <div><strong><?=number_format($total)?></strong> / <?=number_format($goal)?> company-years observed
@@ -3864,7 +4183,7 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
 <div><b><?=number_format($goal-$total)?> remaining</b> · <?=count(array_filter($years))?> of <?=count($years)?> years with data</div>
 </section>
 <p>One company-year means at least one sourced board seat for a company in that year. Each year counts up to 500 companies. We still need historical market-cap rankings to verify top-500 membership.</p>
-<?php if ($pilot) pdfReviewPanel($pilot,$csrf,$nonce); ?>
+
 <div class="project-grid">
 <section class="panel"><h2>Companies by year</h2>
 <p>Target of <?=$target?> per year · <?=count(array_filter($years,fn($n)=>$n>=$target))?> years at target</p>
@@ -3874,7 +4193,7 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
 <?php endforeach ?>
 </div>
 </section>
-<section class="panel"><h2>Collection pilot</h2>
+<section class="panel"><h2>Report pipeline</h2>
 <p>Top 10 year-end IOZ holdings. A PDF link alone adds no board observations.</p>
 <?php if ($pipeline): ?>
 <dl>
@@ -3883,13 +4202,15 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
 <div><dt><?=$label?></dt><dd><?=number_format($pipeline[$key])?></dd></div>
 <?php endforeach ?>
 </dl>
-<p>Worker state · <b><?=e($pilot->state())?></b></p>
 <?php else: ?>
 <p>Collection counts are available on the installed site.</p>
 <?php endif ?>
 <div class="buttons"><a class="primary" href="?crawler=1">Open collection</a><a href="?agents=1">Agent activity</a></div>
 </section>
 </div>
+<?php if ($pilot) pdfReviewPanel($pilot,$csrf);
+if ($fragment) return;
+if ($pilot) collectionScript($nonce); ?>
 </main>
 <?php
     pageEnd();

@@ -101,7 +101,7 @@ function crawlerPage(?string $home,?string $csrf,string $nonce): void {
         if (isset($_GET['tick'])) {
             header('Content-Type: application/json');
             $stored=$db->nextStored();
-            echo json_encode(['state'=>$db->state(),'delay'=>$stored ? ($stored['remote']?3:0) : 60]);
+            echo json_encode(['state'=>$db->state(),'busy'=>$db->paceNote==='Another worker is active.','delay'=>$stored ? ($stored['remote']?3:0) : 60]);
             return;
         }
         header('Location: ?crawler=1',true,303);
@@ -416,15 +416,22 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
         COUNT(CASE WHEN status='found' AND people IS NOT NULL THEN 1 END) AS extracted,
         COUNT(CASE WHEN status='gap' THEN 1 END) AS gaps
         FROM jobs WHERE place>0")->fetch();
-    pageStart('Project progress',$nonce);
-    pageNav('workspace');
+    $fragment=$pilot && isset($_GET['monitor']);
+    header('Cache-Control: private, no-store');
+    if (!$fragment) {
+        pageStart('Project progress',$nonce);
+        pageNav('workspace');
 ?>
 <main class="project">
 <div class="project-head">
-<div><div class="overline">Financial Ties · Historical coverage</div>
-<h1>Project progress</h1></div>
-<a class="secondary" href="?workspace=1">Refresh counts</a>
+<div><div class="overline">Financial Ties · Workspace</div>
+<h1><?=$pilot?'Collection control panel':'Historical coverage'?></h1></div>
+<a class="secondary" id="refresh-panel" href="?workspace=1">Refresh now</a>
 </div>
+<?php }
+    if ($pilot) collectionPanel($pilot,$pipeline,$csrf);
+?>
+<h2>Project progress</h2>
 <p>Track the boards of the 500 largest ASX companies each year for 20+ years. The first milestone covers 2006–2025.</p>
 <section class="project-goal" aria-label="Board observations">
 <div><strong><?=number_format($total)?></strong> / <?=number_format($goal)?> company-years observed
@@ -433,7 +440,7 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
 <div><b><?=number_format($goal-$total)?> remaining</b> · <?=count(array_filter($years))?> of <?=count($years)?> years with data</div>
 </section>
 <p>One company-year means at least one sourced board seat for a company in that year. Each year counts up to 500 companies. We still need historical market-cap rankings to verify top-500 membership.</p>
-<?php if ($pilot) pdfReviewPanel($pilot,$csrf,$nonce); ?>
+
 <div class="project-grid">
 <section class="panel"><h2>Companies by year</h2>
 <p>Target of <?=$target?> per year · <?=count(array_filter($years,fn($n)=>$n>=$target))?> years at target</p>
@@ -443,7 +450,7 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
 <?php endforeach ?>
 </div>
 </section>
-<section class="panel"><h2>Collection pilot</h2>
+<section class="panel"><h2>Report pipeline</h2>
 <p>Top 10 year-end IOZ holdings. A PDF link alone adds no board observations.</p>
 <?php if ($pipeline): ?>
 <dl>
@@ -452,13 +459,15 @@ function projectProgressPage(ResearchStore $db,?Pilot $pilot,string $nonce,strin
 <div><dt><?=$label?></dt><dd><?=number_format($pipeline[$key])?></dd></div>
 <?php endforeach ?>
 </dl>
-<p>Worker state · <b><?=e($pilot->state())?></b></p>
 <?php else: ?>
 <p>Collection counts are available on the installed site.</p>
 <?php endif ?>
 <div class="buttons"><a class="primary" href="?crawler=1">Open collection</a><a href="?agents=1">Agent activity</a></div>
 </section>
 </div>
+<?php if ($pilot) pdfReviewPanel($pilot,$csrf);
+if ($fragment) return;
+if ($pilot) collectionScript($nonce); ?>
 </main>
 <?php
     pageEnd();

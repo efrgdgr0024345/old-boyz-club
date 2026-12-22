@@ -253,6 +253,8 @@ try {
         $storedOnly->sql("UPDATE jobs SET status='pending',archive_after=? WHERE place=1",[time()+600]);
         $storedOnly->sql("INSERT INTO jobs(year,place,symbol,stage,pdf) VALUES(2025,2,'NAB','archive',?)",
             ['https://www.nab.com.au/2025-annual-report.pdf']);
+        $plan=$storedOnly->workPlan();
+        expectPilot($plan['job']['place']===1 && !$plan['hold'] && $calls===0);
         $poll=$storedOnly->processNextPdf();
         expectPilot($poll['continue'] && $poll['delay']===3 && $poll['hold']===null);
         $complete=$storedOnly->processNextPdf();
@@ -268,6 +270,8 @@ try {
         catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'cooldown')); }
         $storedOnly->sql('UPDATE run SET pause_until=0');
         $daytime=new Pilot($storeHome,clock:$at);
+        expectPilot($daytime->workPlan()['hold']==='Daily request limit reached.');
+        expectPilot(str_starts_with($storedOnly->workPlan()['hold'],'Outside Sydney'));
         try { $daytime->processNextPdf(); expectPilot(false); }
         catch (RuntimeException $e) { expectPilot(str_contains($e->getMessage(),'Daily request')); }
         $storedOnly->sql('UPDATE pace SET external_count=0,pdf_count=0,next_external=0');

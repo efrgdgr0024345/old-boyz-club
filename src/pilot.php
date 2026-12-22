@@ -777,7 +777,7 @@ final class Pilot {
             $this->sql("UPDATE jobs SET status='pending' WHERE status='running'");
             if ($this->canStore()) {
                 $this->sql("UPDATE jobs SET stage='archive' WHERE status='pending' AND stage='extract' AND object IS NULL AND pdf IS NOT NULL");
-                $held=$this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND stage='extract' AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch();
+                $held=$this->pendingArchive();
                 if ($held) {
                     $why=$this->blocked(true);
                     if ($why===null) {
@@ -808,6 +808,40 @@ final class Pilot {
         if (!$this->sql("SELECT 1 FROM jobs WHERE status IN ('pending','running') LIMIT 1")->fetchColumn()) {
             $this->sql("UPDATE run SET state='finished' WHERE state='running'");
         }
+    }
+
+    private function pendingArchive(): ?array {
+        return $this->sql("SELECT * FROM jobs WHERE object IS NULL AND pdf IS NOT NULL AND status IN ('found','gap') AND stage='extract' AND IFNULL(archive_after,0)<=? ORDER BY year DESC,place LIMIT 1",[time()])->fetch() ?: null;
+    }
+
+    // Preview the same priority and quota decisions as command('step') without taking a job.
+    public function workPlan(): array {
+        $pace=$this->paceRow();
+        $run=$this->sql('SELECT * FROM run')->fetch();
+        $job=$this->nextStored();
+        $hold=null;
+        $delay=0;
+        if (!$job) {
+            $held=$this->canStore() ? $this->pendingArchive() : null;
+            if ($held && $this->blocked(true)!=='Daytime PDF limit reached.') {
+                $job=$held;
+                $job['stage']='archive';
+            } else {
+                $job=$this->nextJob();
+            }
+            $pdf=in_array($job['stage']??'',['archive','extract'],true);
+            if ($pdf && $this->blocked(true)==='Daytime PDF limit reached.' && ($alternate=$this->nextJob(true))) {
+                $job=$alternate;
+                $pdf=false;
+            }
+            if ($run['pause_until']>time()) {
+                $hold='Source cooldown.';
+                $delay=max(1,$run['pause_until']-time());
+            } elseif ($job && ($hold=$this->blocked($pdf))) {
+                $delay=$hold==='Waiting for the next minute.' ? max(1,$pace['next_external']-time()) : 0;
+            }
+        }
+        return compact('run','pace','job','hold','delay');
     }
 
     public function nextStored(): ?array {

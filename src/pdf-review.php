@@ -104,7 +104,7 @@ final class PdfReview {
     }
 }
 
-function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
+function pdfReviewPanel(Pilot $pilot,string $csrf): void {
     $queue=PdfReview::queue($pilot->db);
     $ready=$pilot->readyPdfs();
     $stored=(int)$pilot->sql("SELECT COUNT(*) FROM jobs WHERE place>0 AND stage='extract'
@@ -113,13 +113,13 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
 ?>
 <section class="panel pdf-review" id="pdf-review" aria-labelledby="pdf-title">
 <div class="project-head">
-<div><div class="overline">Report processing</div><h2 id="pdf-title"><?=$ready?> new PDF<?=$ready===1?'':'s'?> waiting<small><?=$stored?> stored for reading · <?=$ready-$stored?> awaiting download</small></h2></div>
+<div><div class="overline">PDF tools</div><h2 id="pdf-title"><?=$ready?> new PDF<?=$ready===1?'':'s'?> waiting<small><?=$stored?> stored for reading · <?=$ready-$stored?> awaiting download</small></h2></div>
 <div class="buttons">
-<button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf && ($stored || !PilotPace::outsideHours())?'':'disabled'?>>Process new PDFs</button>
-<button type="button" class="secondary" id="stop-pdfs" hidden>Stop after this step</button>
+<button type="button" id="process-pdfs" data-csrf="<?=e($csrf)?>" <?=$ready && $csrf && ($stored || !PilotPace::outsideHours())?'':'disabled'?>>Process new PDFs only</button>
+<button type="button" class="secondary" id="stop-pdfs" hidden>Stop PDF batch</button>
 </div>
 </div>
-<p>Keep this tab open. Stored PDFs are read immediately, day or night. External downloads run Monday to Friday, 9 am–5 pm Sydney time, at least a minute apart. Agents can submit links anytime. A failure stops this batch.</p>
+<p>This separate batch skips discovery and stops at the first failure. Stored PDFs are read immediately, day or night. External downloads run Monday to Friday, 9 am–5 pm Sydney time, at least a minute apart. Agents can submit links anytime.</p>
 <p id="pdf-status" role="status"></p>
 <details id="pdf-issues">
 <summary>Agent review · <?=count($queue)-$partial?> failed or unusable · <?=$partial?> partial</summary>
@@ -145,65 +145,5 @@ function pdfReviewPanel(Pilot $pilot,string $csrf,string $nonce): void {
 <?php endforeach ?>
 </details>
 </section>
-<script nonce="<?=e($nonce)?>">
-(() => {
-  const start = document.querySelector('#process-pdfs');
-  const stop = document.querySelector('#stop-pdfs');
-  const status = document.querySelector('#pdf-status');
-  let stopped = false, timer;
-  function finish() {
-    stop.hidden = true;
-    start.disabled = false;
-  }
-  stop.onclick = () => {
-    stopped = true;
-    if (timer) {
-      clearTimeout(timer);
-      timer = null;
-      status.textContent += ' Stopped.';
-      finish();
-    } else stop.disabled = true;
-  };
-  async function step() {
-    timer = null;
-    status.textContent = 'Processing the next PDF step…';
-    try {
-      const response = await fetch('?crawler=1', {method:'POST', redirect:'error',
-        body:new URLSearchParams({task:'process_pdf',csrf:start.dataset.csrf})});
-      const result = await response.json();
-      status.textContent = result.message + (result.remaining == null ? '' : ' Waiting: ' + result.remaining + '.')
-        + (result.remaining && result.hold ? ' ' + result.hold : '');
-      if (!response.ok) return finish();
-      const view = await fetch('?workspace=1',{cache:'no-store',redirect:'error'});
-      const doc = new DOMParser().parseFromString(await view.text(),'text/html');
-      if (!view.ok || !doc.querySelector('#pdf-issues')) throw Error();
-      for (const selector of ['#pdf-title','#pdf-issues','.project-grid','.project-goal']) {
-        const current = document.querySelector(selector);
-        const next = doc.querySelector(selector);
-        if (current.open) next.open = true;
-        current.replaceWith(next);
-      }
-      if (result.continue && !stopped) {
-        if (result.delay) status.textContent += ' Next step in ' + result.delay + ' seconds.';
-        timer = setTimeout(step,result.delay * 1000);
-      } else {
-        finish();
-        if (stopped) status.textContent += ' Stopped.';
-        start.disabled = doc.querySelector('#process-pdfs').disabled;
-      }
-    } catch {
-      status.textContent = 'Batch stopped. Refresh counts and check your session before resuming.';
-      finish();
-    }
-  }
-  start.onclick = () => {
-    start.disabled = true;
-    stopped = false;
-    stop.disabled = false;
-    stop.hidden = false;
-    step();
-  };
-})();
-</script>
 <?php
 }
